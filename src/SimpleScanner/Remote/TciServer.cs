@@ -23,6 +23,17 @@ namespace SimpleScanner.Remote;
 public sealed record TciRadio(double Hz, string Modulation, double LevelDb, int? AudioTag,
     bool SquelchOn = false, double SquelchDb = -140, double VolumeDb = 0, bool Muted = false, double WidthHz = 12_500);
 
+/// <summary>How the TCI server is set up (the TCI card in Settings).</summary>
+/// <param name="Address">Where it listens: 127.0.0.1 for this computer only, 0.0.0.0 for every network, or one of
+/// this computer's addresses.</param>
+/// <param name="Identity">What it says it is: SimpleScanner, Thetis or ExpertSDR3 (for programs that only accept
+/// those; see <see cref="TciServer.Identities"/>).</param>
+/// <param name="SendState">Tell a program the radios' frequencies, modes and the rest when it connects.</param>
+/// <param name="NotifyMs">How often changes in the window are sent, at most.</param>
+/// <param name="Log">Each text message in and out, for SimpleScanner.log; null for none.</param>
+public sealed record TciOptions(IPAddress Address, int Port = TciServer.DefaultPort, string Identity = "SimpleScanner",
+    bool SendState = true, int NotifyMs = TciServer.WatchMs, Action<string>? Log = null);
+
 /// <summary>The radios a TCI server serves; called from the server's threads.</summary>
 public interface ITciRadios
 {
@@ -62,6 +73,14 @@ public sealed class TciServer : IDisposable
 {
     public const int DefaultPort = 40001;
     public const string ProtocolVersion = "1.5";
+
+    /// <summary>What the server can say it is: name, protocol line and device line.</summary>
+    public static readonly (string Name, string Protocol, string Version, string Device)[] Identities =
+    [
+        ("SimpleScanner", "SimpleScanner", ProtocolVersion, "SimpleScanner"),
+        ("Thetis", "Thetis", "2.0", "Thetis"),
+        ("ExpertSDR3", "ExpertSDR3", "2.1", "SunSDR2PRO"),
+    ];
     public static readonly string[] Modulations = ["am", "nfm", "wfm"];
     public static readonly int[] AudioRates = [8000, 12000, 24000, 48000];
     public const double MinHz = 100_000, MaxHz = 2_000_000_000;
@@ -74,13 +93,22 @@ public sealed class TciServer : IDisposable
     private readonly List<Client> _clients = [];
     private readonly CancellationTokenSource _stop = new();
 
+    private readonly TciOptions _options;
+    private readonly (string Name, string Protocol, string Version, string Device) _identity;
+
     /// <param name="anyAddress">Take connections from other computers too; otherwise from this one only.</param>
     /// <param name="port">0 for any free port (see <see cref="Port"/>).</param>
     public TciServer(ITciRadios radios, AudioStreamHub? hub, int port = DefaultPort, bool anyAddress = false)
+        : this(radios, hub, new TciOptions(anyAddress ? IPAddress.Any : IPAddress.Loopback, port)) { }
+
+    public TciServer(ITciRadios radios, AudioStreamHub? hub, TciOptions options)
     {
         _radios = radios;
         _hub = hub;
-        _listener = new TcpListener(anyAddress ? IPAddress.Any : IPAddress.Loopback, port);
+        _options = options with { NotifyMs = Math.Clamp(options.NotifyMs, 30, 1000) };
+        _identity = Identities.FirstOrDefault(i => i.Name.Equals(options.Identity, StringComparison.OrdinalIgnoreCase));
+        if (_identity.Name is null) _identity = Identities[0];
+        _listener = new TcpListener(options.Address, options.Port);
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
         new Thread(Accept) { IsBackground = true, Name = "TCI connections" }.Start();
@@ -116,7 +144,7 @@ public sealed class TciServer : IDisposable
     private void Watch()
     {
         IReadOnlyList<TciRadio> last = _radios.Radios;
-        while (!_stop.Token.WaitHandle.WaitOne(WatchMs))
+        while (!_stop.Token.WaitHandle.WaitOne(_options.NotifyMs))
         {
             var now = _radios.Radios;
             var said = new StringBuilder();
@@ -205,8 +233,8 @@ public sealed class TciServer : IDisposable
     {
         var radios = _radios.Radios;
         var b = new StringBuilder();
-        b.Append(Say("protocol", "SimpleScanner", ProtocolVersion));
-        b.Append(Say("device", "SimpleScanner"));
+        b.Append(Say("protocol", _identity.Protocol, _identity.Version));
+        b.Append(Say("device", _identity.Device));
         b.Append(Say("receive_only", "true"));
         b.Append(Say("trx_count", Math.Max(1, radios.Count)));
         b.Append(Say("channels_count", 1));
@@ -216,7 +244,7 @@ public sealed class TciServer : IDisposable
         b.Append(Say("audio_samplerate", 48000));
         b.Append(Say("volume", radios.Count > 0 ? Db(radios[0].VolumeDb) : "0"));
         b.Append(Say("mute", Bool(radios.Count > 0 && radios.All(r => r.Muted))));
-        for (int trx = 0; trx < radios.Count; trx++)
+        for (int trx = 0; trx < (_options.SendState ? radios.Count : 0); trx++)
         {
             var r = radios[trx];
             b.Append(Say("rx_enable", trx, "true"));
@@ -250,6 +278,7 @@ public sealed class TciServer : IDisposable
         private string _sampleType = "float32";
         private readonly Dictionary<int, CancellationTokenSource> _audio = [];
         private volatile int _metersEveryMs;
+        private volatile int _blockSamples;
         private long _metersAt;
 
         /// <summary>The receivers' levels, when this client asked for them (rx_sensors_enable) and they are due.</summary>
@@ -258,7 +287,7 @@ public sealed class TciServer : IDisposable
             int every = _metersEveryMs;
             if (every <= 0) return "";
             long now = Environment.TickCount64;
-            if (now - _metersAt < every - WatchMs / 2) return "";
+            if (now - _metersAt < every - server._options.NotifyMs / 2) return "";
             _metersAt = now;
             var b = new StringBuilder();
             for (int trx = 0; trx < radios.Count; trx++)
@@ -266,10 +295,14 @@ public sealed class TciServer : IDisposable
             return b.ToString();
         }
 
+        private string _who = "?";
+
         public void Run()
         {
             try
             {
+                _who = tcp.Client.RemoteEndPoint?.ToString() ?? "?";
+                server._options.Log?.Invoke($"TCI {_who} connected");
                 _stream = tcp.GetStream();
                 if (!Handshake()) return;
                 SendText(server.Greeting());
@@ -289,7 +322,12 @@ public sealed class TciServer : IDisposable
                     message.Write(payload);
                     if (message.Length > 1 << 20) break;
                     if (!fin) continue;
-                    if (messageOp == 0x1) Answer(Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length));
+                    if (messageOp == 0x1)
+                    {
+                        string text = Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
+                        server._options.Log?.Invoke($"TCI {_who} > {text}");
+                        Answer(text);
+                    }
                     message.SetLength(0);
                 }
             }
@@ -298,6 +336,7 @@ public sealed class TciServer : IDisposable
             {
                 Close();
                 server.Gone(this);
+                server._options.Log?.Invoke($"TCI {_who} gone");
             }
         }
 
@@ -374,7 +413,12 @@ public sealed class TciServer : IDisposable
             return (fin, op, payload);
         }
 
-        public void SendText(string text) => Send(0x1, Encoding.UTF8.GetBytes(text));
+        public void SendText(string text)
+        {
+            if (_closed.IsCancellationRequested) return;
+            server._options.Log?.Invoke($"TCI {_who} < {text}");
+            Send(0x1, Encoding.UTF8.GetBytes(text));
+        }
 
         private void Send(int op, ReadOnlySpan<byte> payload)
         {
@@ -548,7 +592,7 @@ public sealed class TciServer : IDisposable
                     if (a.Length >= 1 && ParseBool(a[0]) is bool sensors)
                     {
                         _metersEveryMs = !sensors ? 0
-                            : a.Length >= 2 ? Math.Clamp(Int(a[1]), WatchMs, 1000) : 200;
+                            : a.Length >= 2 ? Math.Clamp(Int(a[1]), 30, 1000) : 200;
                     }
                     reply.Append(_metersEveryMs > 0 ? Say("rx_sensors_enable", "true", _metersEveryMs) : Say("rx_sensors_enable", "false"));
                     break;
@@ -560,8 +604,12 @@ public sealed class TciServer : IDisposable
                     if (a.Length >= 1 && SampleFormat(a[0].ToLowerInvariant()) >= 0) _sampleType = a[0].ToLowerInvariant();
                     reply.Append(Say("audio_stream_sample_type", _sampleType));
                     break;
+                case "audio_stream_samples":    // samples in a frame, 100 to 2048; 0 for the rate's own
+                    if (a.Length >= 1) _blockSamples = Math.Clamp(Int(a[0]), 100, 2048);
+                    reply.Append(Say("audio_stream_samples", BlockSamples(_rate)));
+                    break;
                 case "audio_stream_channels":
-                    if (a.Length >= 1 && Int(a[0]) is 1 or 2) _channels = Int(a[0]);
+                    if (a.Length >= 1) _channels = Math.Clamp(Int(a[0]), 1, 2);
                     reply.Append(Say("audio_stream_channels", _channels));
                     break;
                 case "audio_start":
@@ -575,10 +623,10 @@ public sealed class TciServer : IDisposable
                     reply.Append(Say("audio_stop", trx));
                     break;
                 case "protocol":
-                    reply.Append(Say("protocol", "SimpleScanner", ProtocolVersion));
+                    reply.Append(Say("protocol", server._identity.Protocol, server._identity.Version));
                     break;
                 case "device":
-                    reply.Append(Say("device", "SimpleScanner"));
+                    reply.Append(Say("device", server._identity.Device));
                     break;
                 case "receive_only":
                     reply.Append(Say("receive_only", "true"));
@@ -629,6 +677,9 @@ public sealed class TciServer : IDisposable
             using var both = CancellationTokenSource.CreateLinkedTokenSource(stop, _closed.Token);
             using var listener = tag is int t ? server._hub?.Subscribe(t) : null;
             var resampler = new TciResampler();
+            var pending = new List<float>();
+            int pendingRate = 0, pendingChannels = 0;
+            uint count = 0;
             var silence = new byte[AudioStream.Rate * AudioStreamHub.TickMs / 1000 * AudioStream.BytesPerFrame];
             while (!both.IsCancellationRequested)
             {
@@ -640,12 +691,27 @@ public sealed class TciServer : IDisposable
                     block = silence;
                 }
                 if (block is null || both.IsCancellationRequested) break;
-                int rate = _rate, channels = _channels;
+                int rate = _rate, channels = _channels, size = BlockSamples(rate);
                 string type = _sampleType;
-                var samples = resampler.Convert(block, rate, channels);
-                Send(0x2, TciAudio.Frame(trx, rate, type, samples));
+                if ((rate, channels) != (pendingRate, pendingChannels))
+                {
+                    pending.Clear();        // a change of rate or channels starts afresh
+                    (pendingRate, pendingChannels) = (rate, channels);
+                }
+                pending.AddRange(resampler.Convert(block, rate, channels));
+                // Frames of the size asked for (TCI's own sizes by default), whole frames of every channel.
+                size -= size % channels;
+                while (pending.Count >= size)
+                {
+                    var samples = pending.GetRange(0, size).ToArray();
+                    pending.RemoveRange(0, size);
+                    Send(0x2, TciAudio.Frame(trx, rate, type, samples, channels, count++));
+                }
             }
         }
+
+        /// <summary>The samples in each sound frame: as asked (audio_stream_samples), or TCI's own for the rate.</summary>
+        private int BlockSamples(int rate) => _blockSamples > 0 ? _blockSamples : TciAudio.DefaultSamples(rate);
     }
 }
 
@@ -716,9 +782,12 @@ internal static class TciAudio
 
     /// <summary>
     /// A frame of received sound: 16 little-endian uint32 (receiver, rate, sample type, codec 0, crc 0, number of
-    /// samples, stream type 1, then 9 reserved), then the samples.
+    /// samples (of every channel together), stream type 1, channels, frame counter, then 7 reserved), then the samples.
     /// </summary>
-    public static byte[] Frame(int trx, int rate, string sampleType, float[] samples)
+    /// <summary>TCI's samples in a frame for each rate, unless the client asks otherwise.</summary>
+    public static int DefaultSamples(int rate) => rate switch { >= 48000 => 2048, >= 24000 => 1024, >= 12000 => 512, _ => 256 };
+
+    public static byte[] Frame(int trx, int rate, string sampleType, float[] samples, int channels = 2, uint count = 0)
     {
         int format = sampleType switch { "int16" => 0, "int24" => 1, "int32" => 2, _ => 3 };
         int size = format switch { 0 => 2, 1 => 3, _ => 4 };
@@ -729,6 +798,8 @@ internal static class TciAudio
         BinaryPrimitives.WriteUInt32LittleEndian(head[8..], (uint)format);
         BinaryPrimitives.WriteUInt32LittleEndian(head[20..], (uint)samples.Length);
         BinaryPrimitives.WriteUInt32LittleEndian(head[24..], RxAudio);
+        BinaryPrimitives.WriteUInt32LittleEndian(head[28..], (uint)channels);
+        BinaryPrimitives.WriteUInt32LittleEndian(head[32..], count);
         var data = frame.AsSpan(HeaderBytes);
         for (int k = 0; k < samples.Length; k++)
         {

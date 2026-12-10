@@ -109,8 +109,18 @@ public sealed class Settings
     public bool TciOn { get; set; }
     /// <summary>The port it listens on.</summary>
     public int TciPort { get; set; } = Remote.TciServer.DefaultPort;
-    /// <summary>It takes programs on other computers too; otherwise this computer's only.</summary>
+    /// <summary>It takes programs on other computers too; otherwise this computer's only. (Before TciAddress.)</summary>
     public bool TciAllNetworks { get; set; }
+    /// <summary>Where it listens: 127.0.0.1 (this computer), 0.0.0.0 (every network) or one address of this computer.</summary>
+    public string? TciAddress { get; set; }
+    /// <summary>What it says it is to programs: SimpleScanner, Thetis or ExpertSDR3.</summary>
+    public string TciIdentity { get; set; } = "SimpleScanner";
+    /// <summary>A program connecting is told the radios' state at once.</summary>
+    public bool TciSendState { get; set; } = true;
+    /// <summary>Changes are sent at most this often, in milliseconds.</summary>
+    public int TciNotifyMs { get; set; } = Remote.TciServer.WatchMs;
+    /// <summary>The TCI messages are written to SimpleScanner.log.</summary>
+    public bool TciLog { get; set; }
     /// <summary>The radio a scan group is given to: group name to serial number. A group not here goes to any radio.</summary>
     public Dictionary<string, string> GroupRadio { get; set; } = [];
     /// <summary>The memory group shown, which is also the one scanned.</summary>

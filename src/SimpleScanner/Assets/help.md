@@ -362,8 +362,14 @@ SimpleScanner can play its sound on a phone or tablet on your home network, in t
 
 TCI (Transceiver Control Interface, by Expert Electronics) lets other radio programs work with SimpleScanner over the network: loggers, band maps, remote listening programs and SDR tools.
 
-- On the **Settings** tab, switch on **TCI server for loggers and other radio programs**. The line under it gives the address to enter in the other program, such as localhost:40001.
-- **Let programs on other computers connect** is needed when the program runs on another computer. Then the line shows this computer's network addresses too. The first time, Windows asks whether to let SimpleScanner through its firewall: allow it on **private** networks. There is no password, so leave it off unless you need it.
+- On the **Settings** tab, switch on **TCI server for loggers and other radio programs**. The line under it gives the address to enter in the other program, such as localhost:40001, and how many programs are connected.
+- **Listen on**: **This computer only** for programs on this computer; **Every network** when the program runs on another computer or a phone; or **Only** one of this computer's addresses, to take connections on one network card. The first time, Windows asks whether to let SimpleScanner through its firewall: allow it on **private** networks. There is no password.
+- **Port**: 40001 to start with. Thetis and ExpertSDR3 use 50001; if one of them runs on this computer too, keep them apart.
+- **Identify as**: what SimpleScanner tells programs it is. Some programs are made for one radio program: for TCI Remote choose **Thetis**, for programs made for SunSDR radios **ExpertSDR3**.
+- **Send changes every**: how often a change in the window is sent, at most (Thetis's rate limit). Slower suits a phone on mobile data.
+- **Send the radios' state when a program connects**: frequency, mode, squelch and the rest, at once. Leave it on unless a program wants to set them itself.
+- **Write TCI messages to SimpleScanner.log**: every command in and out, for finding out why a program does not work.
+- Changing a setting restarts the server: connected programs must connect again.
 - Each radio is a TCI receiver, numbered from 0 in the order of the radios in the window. Each has one channel.
 - A program can read and set each radio's **frequency**, **mode** (AM, NFM, WFM), **squelch** (on/off and level), **volume**, **mute** and **filter width** (the nearest width the mode offers), read its **signal level** (asked for, or sent regularly), and take its **sound** (8, 12, 24 or 48 kHz; one or two channels; 16, 24 or 32-bit whole numbers or 32-bit floating point).
 - Whatever changes in the window (a scan stepping on, a mode button) is sent to the programs at once, as a radio would.

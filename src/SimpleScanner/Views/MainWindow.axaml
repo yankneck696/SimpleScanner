@@ -901,10 +901,30 @@
                 <TextBlock Classes="head" Text="TCI" />
                 <CheckBox Classes="switch" IsChecked="{Binding TciOn}" Content="TCI server for loggers and other radio programs"
                           ToolTip.Tip="Programs that speak TCI (Log4OM, band maps, decoders) connect here: they see each radio's frequency and mode, can change them, and can take its sound. SimpleScanner only receives." />
-                <CheckBox IsChecked="{Binding TciAllNetworks}" Content="Let programs on other computers connect"
-                          ToolTip.Tip="Off: only programs on this computer. On: any computer on your network, with no password." />
                 <TextBlock Text="{Binding TciText}" TextWrapping="Wrap" FontWeight="SemiBold"
                            IsVisible="{Binding TciText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="8">
+                  <TextBlock Classes="label" VerticalAlignment="Center" Text="Listen on" />
+                  <ComboBox Grid.Column="1" HorizontalAlignment="Stretch" ItemsSource="{Binding TciAddressChoices}"
+                            SelectedItem="{Binding SelectedTciAddress}" DisplayMemberBinding="{Binding Label}"
+                            ToolTip.Tip="This computer only: programs here. Every network: other computers too (no password). Or one network card of this computer." />
+                  <TextBlock Grid.Row="1" Classes="label" VerticalAlignment="Center" Text="Port" />
+                  <NumericUpDown Grid.Row="1" Grid.Column="1" HorizontalAlignment="Left" MinWidth="140" Minimum="1024" Maximum="65535"
+                                 Increment="1" FormatString="0" Value="{Binding TciPort}"
+                                 ToolTip.Tip="40001 as ExpertSDR2 had it; Thetis and ExpertSDR3 use 50001. Use another if one of those runs on this computer too." />
+                  <TextBlock Grid.Row="2" Classes="label" VerticalAlignment="Center" Text="Identify as" />
+                  <ComboBox Grid.Row="2" Grid.Column="1" HorizontalAlignment="Left" MinWidth="160" ItemsSource="{Binding TciIdentities}"
+                            SelectedItem="{Binding TciIdentity}"
+                            ToolTip.Tip="What SimpleScanner tells programs it is. Some (TCI Remote, amplifiers) are made for Thetis or ExpertSDR3: choose that one for them." />
+                  <TextBlock Grid.Row="3" Classes="label" VerticalAlignment="Center" Text="Send changes every" />
+                  <ComboBox Grid.Row="3" Grid.Column="1" HorizontalAlignment="Left" MinWidth="160" ItemsSource="{Binding TciNotifyChoices}"
+                            SelectedItem="{Binding TciNotify}" DisplayMemberBinding="{Binding Label}"
+                            ToolTip.Tip="How often a change in the window (a scan stepping on, the squelch) is sent to programs, at most. Slower is kinder to a phone on mobile data." />
+                </Grid>
+                <CheckBox IsChecked="{Binding TciSendState}" Content="Send the radios' state when a program connects"
+                          ToolTip.Tip="Frequency, mode, squelch, volume and the rest, at once. Leave on unless a program wants to set them itself." />
+                <CheckBox IsChecked="{Binding TciLog}" Content="Write TCI messages to SimpleScanner.log"
+                          ToolTip.Tip="Every command in and out (not the sound), for finding out why a program does not work." />
                 <TextBlock Classes="label" TextWrapping="Wrap" FontSize="11"
                            Text="Each radio is a TCI receiver (0, 1, ...), in the order of the radios here. Modes: AM, NFM and WFM; a program asking for SSB, CW or digital is told the mode stays as it is." />
               </StackPanel>

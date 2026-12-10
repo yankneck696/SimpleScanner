@@ -139,6 +139,28 @@ public class TciTests
     }
 
     [Fact]
+    public async Task ItCanSayItIsThetisAndLeaveTheStateOut()
+    {
+        var radios = new FakeRadios();
+        var log = new List<string>();
+        var options = new TciOptions(System.Net.IPAddress.Loopback, 0, "Thetis", SendState: false, NotifyMs: 50,
+            Log: line => { lock (log) log.Add(line); });
+        using var server = new TciServer(radios, hub: null, options);
+        using var ws = await Connect(server.Port);
+        string hello = await TextUntil(ws, "ready;");
+        Assert.Contains("protocol:Thetis,2.0;", hello);
+        Assert.Contains("device:Thetis;", hello);
+        Assert.DoesNotContain("vfo:", hello);
+        await Send(ws, "audio_stream_samples:5000;");
+        Assert.Contains("audio_stream_samples:2048;", await TextUntil(ws, "audio_stream_samples:"));
+        lock (log)
+        {
+            Assert.Contains(log, l => l.Contains("connected"));
+            Assert.Contains(log, l => l.Contains("> audio_stream_samples:5000;"));
+        }
+    }
+
+    [Fact]
     public async Task ChangesInTheWindowAreSentToClients()
     {
         var radios = new FakeRadios();
@@ -204,7 +226,9 @@ public class TciTests
             uint length = BinaryPrimitives.ReadUInt32LittleEndian(head[20..]);
             Assert.Equal(1u, BinaryPrimitives.ReadUInt32LittleEndian(head[24..]));          // received sound
             Assert.Equal(64 + 4 * (int)length, count);
-            Assert.Equal(0u, length % 2);
+            Assert.Equal(2048u, length);                                                   // TCI's frame at 48 kHz
+            Assert.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(head[28..]));          // channels
+            Assert.Equal((uint)frames, BinaryPrimitives.ReadUInt32LittleEndian(head[32..])); // counter
             if (++frames <= 10) continue;       // past the start, while the sound gathers
             for (int k = 0; k < length; k++) samples.Add(BinaryPrimitives.ReadSingleLittleEndian(buffer.AsSpan(64 + 4 * k)));
         }
@@ -232,6 +256,8 @@ public class TciTests
         var mono = new TciResampler().Convert(pcm, 12000, 1);
         Assert.Equal(240, mono.Length);
         Assert.Equal(0f, mono[0], 3);
+        Assert.Equal(1024, TciAudio.DefaultSamples(24000));
+        Assert.Equal(256, TciAudio.DefaultSamples(8000));
         var frame = TciAudio.Frame(1, 24000, "int16", [0.5f, -0.5f]);
         Assert.Equal(68, frame.Length);
         Assert.Equal(0u, BinaryPrimitives.ReadUInt32LittleEndian(frame.AsSpan(8)));

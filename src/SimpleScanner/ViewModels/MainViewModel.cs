@@ -472,18 +472,112 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    /// <summary>Programs on other computers may connect to the TCI server too.</summary>
-    public bool TciAllNetworks
+    public const string TciThisComputer = "127.0.0.1", TciEveryNetwork = "0.0.0.0";
+
+    /// <summary>Where the TCI server listens, as Thetis sets it: this computer only, every network, or one address.</summary>
+    public IReadOnlyList<Choice> TciAddressChoices =>
+    [
+        new("This computer only (127.0.0.1)", 0),
+        new("Every network (0.0.0.0)", 1),
+        .. Remote.StreamServer.LocalAddresses().Select((a, k) => new Choice($"Only {a}", 2 + k)),
+    ];
+
+    private string TciAddress => _settings.TciAddress ?? (_settings.TciAllNetworks ? TciEveryNetwork : TciThisComputer);
+
+    public Choice? SelectedTciAddress
     {
-        get => _settings.TciAllNetworks;
+        get
+        {
+            var all = TciAddressChoices;
+            string a = TciAddress;
+            return a == TciThisComputer ? all[0] : a == TciEveryNetwork ? all[1]
+                : all.FirstOrDefault(c => c.Label == $"Only {a}") ?? all[0];
+        }
         set
         {
-            if (value == _settings.TciAllNetworks) return;
-            _settings.TciAllNetworks = value;
-            _settings.Save();
-            OnPropertyChanged();
-            if (_tci is not null) SetTci(true);
+            if (value is null) return;
+            string a = value.Value switch { 0 => TciThisComputer, 1 => TciEveryNetwork, _ => value.Label["Only ".Length..] };
+            if (a == TciAddress) return;
+            _settings.TciAddress = a;
+            TciChanged();
         }
+    }
+
+    /// <summary>The TCI port: Thetis and ExpertSDR3 use 50001, ExpertSDR2 40001.</summary>
+    public decimal TciPort
+    {
+        get => _settings.TciPort is > 0 and < 65536 ? _settings.TciPort : Remote.TciServer.DefaultPort;
+        set
+        {
+            int port = (int)Math.Clamp(value, 1024, 65535);
+            if (port == _settings.TciPort) return;
+            _settings.TciPort = port;
+            TciChanged();
+        }
+    }
+
+    public IReadOnlyList<string> TciIdentities => [.. Remote.TciServer.Identities.Select(i => i.Name)];
+
+    /// <summary>What the server says it is: some programs only work with Thetis or ExpertSDR3.</summary>
+    public string TciIdentity
+    {
+        get => TciIdentities.Contains(_settings.TciIdentity) ? _settings.TciIdentity : TciIdentities[0];
+        set
+        {
+            if (value is null || value == _settings.TciIdentity) return;
+            _settings.TciIdentity = value;
+            TciChanged();
+        }
+    }
+
+    public bool TciSendState
+    {
+        get => _settings.TciSendState;
+        set
+        {
+            if (value == _settings.TciSendState) return;
+            _settings.TciSendState = value;
+            TciChanged();
+        }
+    }
+
+    public IReadOnlyList<Choice> TciNotifyChoices { get; } =
+        [new("50 ms", 50), new("100 ms", 100), new("200 ms", 200), new("500 ms", 500), new("1 second", 1000)];
+
+    /// <summary>How often changes are sent to programs, at most (Thetis's rate limit).</summary>
+    public Choice TciNotify
+    {
+        get => TciNotifyChoices.FirstOrDefault(c => c.Value == _settings.TciNotifyMs) ?? TciNotifyChoices[1];
+        set
+        {
+            if (value is null || (int)value.Value == _settings.TciNotifyMs) return;
+            _settings.TciNotifyMs = (int)value.Value;
+            TciChanged();
+        }
+    }
+
+    public bool TciLog
+    {
+        get => _settings.TciLog;
+        set
+        {
+            if (value == _settings.TciLog) return;
+            _settings.TciLog = value;
+            TciChanged();
+        }
+    }
+
+    // A setting changed: kept, and the server restarted with it if on (programs connected must connect again).
+    private void TciChanged()
+    {
+        _settings.Save();
+        OnPropertyChanged(nameof(SelectedTciAddress));
+        OnPropertyChanged(nameof(TciPort));
+        OnPropertyChanged(nameof(TciIdentity));
+        OnPropertyChanged(nameof(TciSendState));
+        OnPropertyChanged(nameof(TciNotify));
+        OnPropertyChanged(nameof(TciLog));
+        if (_tci is not null) SetTci(true);
     }
 
     /// <summary>Where to connect, or why it could not start; empty while off.</summary>
@@ -492,34 +586,59 @@ public sealed partial class MainViewModel : ObservableObject
         get => _tciText;
         private set
         {
+            if (_tciText == value) return;
             _tciText = value;
             OnPropertyChanged();
         }
     }
 
+    private string _tciWhere = "";
+    private int _tciClients = -1;
+
     private void SetTci(bool on)
     {
         _tci?.Dispose();
         _tci = null;
+        _tciClients = -1;
         if (!on)
         {
             TciText = "";
             return;
         }
-        int port = _settings.TciPort is > 0 and < 65536 ? _settings.TciPort : Remote.TciServer.DefaultPort;
+        int port = (int)TciPort;
+        string address = TciAddress;
         try
         {
             ShareTciRadios();
-            _tci = new Remote.TciServer(new TciRadios(this), Remote.AudioStreamHub.Current, port, _settings.TciAllNetworks);
-            string where = _settings.TciAllNetworks
-                ? string.Join(" or ", Remote.StreamServer.LocalAddresses().Select(a => $"{a}:{_tci.Port}").Prepend($"localhost:{_tci.Port}"))
-                : $"localhost:{_tci.Port}";
-            TciText = $"On. In the other program, connect to {where}.";
+            var bind = System.Net.IPAddress.TryParse(address, out var ip) ? ip : System.Net.IPAddress.Loopback;
+            var options = new Remote.TciOptions(bind, port, TciIdentity, _settings.TciSendState, _settings.TciNotifyMs,
+                _settings.TciLog ? Radio.RadioLog.Write : null);
+            _tci = new Remote.TciServer(new TciRadios(this), Remote.AudioStreamHub.Current, options);
+            IEnumerable<string> hosts = address == TciEveryNetwork
+                ? Remote.StreamServer.LocalAddresses().Select(a => a.ToString()).Prepend("localhost")
+                : address == TciThisComputer ? ["localhost"] : [address];
+            _tciWhere = string.Join(" or ", hosts.Select(h => $"{h}:{_tci.Port}"));
+            ShowTciClients();
         }
         catch (System.Net.Sockets.SocketException e)
         {
-            TciText = $"Port {port} is in use by another program ({e.Message}). Set another as TciPort in settings.json.";
+            TciText = $"Could not listen on {address}:{port} ({e.Message}). Another program may have that port: choose another.";
         }
+    }
+
+    // The line under the switch: where to connect, and how many are.
+    private void ShowTciClients()
+    {
+        if (_tci is null) return;
+        int n = _tci.Clients;
+        if (n == _tciClients) return;
+        _tciClients = n;
+        TciText = $"On. Connect to {_tciWhere}." + n switch
+        {
+            0 => "",
+            1 => " 1 program connected.",
+            _ => $" {n} programs connected.",
+        };
     }
 
     // What the TCI server is told about the radios: the window's view, taken each tick.
@@ -1354,6 +1473,7 @@ public sealed partial class MainViewModel : ObservableObject
             _diskTicks = 0;
             if (_memories.ReloadIfChangedOnDisk()) MemoriesReloaded();
             _trunks.ReloadIfChangedOnDisk();
+            ShowTciClients();
         }
         foreach (var r in RadioList) r.Tick();
         StepPartners();
