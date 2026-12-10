@@ -612,7 +612,7 @@ public sealed partial class MainViewModel : ObservableObject
             ShareTciRadios();
             var bind = System.Net.IPAddress.TryParse(address, out var ip) ? ip : System.Net.IPAddress.Loopback;
             var options = new Remote.TciOptions(bind, port, TciIdentity, _settings.TciSendState, _settings.TciNotifyMs,
-                _settings.TciLog ? Radio.RadioLog.Write : null);
+                _settings.TciLog ? global::SimpleScanner.Radio.RadioLog.Write : null);
             _tci = new Remote.TciServer(new TciRadios(this), Remote.AudioStreamHub.Current, options);
             IEnumerable<string> hosts = address == TciEveryNetwork
                 ? Remote.StreamServer.LocalAddresses().Select(a => a.ToString()).Prepend("localhost")
