@@ -18,7 +18,8 @@
   <Package Name="SimpleScanner" Manufacturer="KC2RGW" Version="$(var.AppVersion)"
            UpgradeCode="92F21CCA-BFC3-4ECD-A695-1ED78D2917BD" Scope="perMachine" Compressed="yes" InstallerVersion="500">
     <SummaryInformation Description="SimpleScanner $(var.AppVersion)" />
-    <MajorUpgrade DowngradeErrorMessage="A newer version of SimpleScanner is already installed." />
+    <!-- Builds share the version number: each one replaces whatever SimpleScanner MSI is there. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of SimpleScanner is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <Icon Id="SimpleScanner.ico" SourceFile="src\SimpleScanner\Assets\icon.ico" />
