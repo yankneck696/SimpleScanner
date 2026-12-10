@@ -896,6 +896,19 @@
                            Text="No password: anyone on your home network with the address can listen while this is on. The first time, Windows asks whether to let SimpleScanner through its firewall: allow it on private networks." />
               </StackPanel>
             </Border>
+            <Border Classes="card" VerticalAlignment="Top">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="head" Text="TCI" />
+                <CheckBox Classes="switch" IsChecked="{Binding TciOn}" Content="TCI server for loggers and other radio programs"
+                          ToolTip.Tip="Programs that speak TCI (Log4OM, band maps, decoders) connect here: they see each radio's frequency and mode, can change them, and can take its sound. SimpleScanner only receives." />
+                <CheckBox IsChecked="{Binding TciAllNetworks}" Content="Let programs on other computers connect"
+                          ToolTip.Tip="Off: only programs on this computer. On: any computer on your network, with no password." />
+                <TextBlock Text="{Binding TciText}" TextWrapping="Wrap" FontWeight="SemiBold"
+                           IsVisible="{Binding TciText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <TextBlock Classes="label" TextWrapping="Wrap" FontSize="11"
+                           Text="Each radio is a TCI receiver (0, 1, ...), in the order of the radios here. Modes: AM, NFM and WFM; a program asking for SSB, CW or digital is told the mode stays as it is." />
+              </StackPanel>
+            </Border>
           </c:CardColumns>
         </ScrollViewer>
       </TabItem>

@@ -105,6 +105,12 @@ public sealed class Settings
     public bool StreamOn { get; set; }
     /// <summary>The port it is streamed on.</summary>
     public int StreamPort { get; set; } = Remote.StreamServer.DefaultPort;
+    /// <summary>The TCI server, for loggers and other radio programs (see Remote.TciServer).</summary>
+    public bool TciOn { get; set; }
+    /// <summary>The port it listens on.</summary>
+    public int TciPort { get; set; } = Remote.TciServer.DefaultPort;
+    /// <summary>It takes programs on other computers too; otherwise this computer's only.</summary>
+    public bool TciAllNetworks { get; set; }
     /// <summary>The radio a scan group is given to: group name to serial number. A group not here goes to any radio.</summary>
     public Dictionary<string, string> GroupRadio { get; set; } = [];
     /// <summary>The memory group shown, which is also the one scanned.</summary>

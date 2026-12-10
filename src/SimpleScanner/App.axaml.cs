@@ -48,7 +48,12 @@ public partial class App : Application
                 Radio.RadioLog.Write($"{firstSerial ?? "radio"}: no helper ({e.Message}); run in the app");
                 var (source, rate) = Radio.RadioCatalog.Create(firstSerial);
                 var local = new Receiver(source, sampleRate: rate);
-                if (Remote.AudioStreamHub.Current is { } hub) local.AudioOutput += new Remote.AudioSender(hub.Port).Give;
+                if (Remote.AudioStreamHub.Current is { } hub)
+                {
+                    int tag = Remote.AudioStream.NewTag();
+                    Remote.AudioStream.SetTag(local, tag);
+                    local.AudioOutput += new Remote.AudioSender(hub.Port, tag).Give;
+                }
                 first = local;
             }
             var receivers = new List<IReceiver> { first };

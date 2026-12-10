@@ -310,6 +310,7 @@ public sealed partial class MainViewModel : ObservableObject
             radios.Add(radio);
         }
         RadioList = radios;
+        if (settings.TciOn) SetTci(true);
         _radio = radios[0];
         _radio.IsSelected = true;
         foreach (var r in radios)
@@ -449,6 +450,124 @@ public sealed partial class MainViewModel : ObservableObject
         {
             StreamText = $"Port {port} is in use by another program ({e.Message}). Set another as StreamPort in settings.json.";
         }
+    }
+
+    // ---- TCI ---------------------------------------------------------------------------------------
+
+    private Remote.TciServer? _tci;
+    private string _tciText = "";
+    private volatile Remote.TciRadio[] _tciRadios = [];
+
+    /// <summary>The TCI server (see Remote.TciServer); kept for the next start.</summary>
+    public bool TciOn
+    {
+        get => _tci is not null;
+        set
+        {
+            if (value == TciOn) return;
+            SetTci(value);
+            _settings.TciOn = _tci is not null;
+            _settings.Save();
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>Programs on other computers may connect to the TCI server too.</summary>
+    public bool TciAllNetworks
+    {
+        get => _settings.TciAllNetworks;
+        set
+        {
+            if (value == _settings.TciAllNetworks) return;
+            _settings.TciAllNetworks = value;
+            _settings.Save();
+            OnPropertyChanged();
+            if (_tci is not null) SetTci(true);
+        }
+    }
+
+    /// <summary>Where to connect, or why it could not start; empty while off.</summary>
+    public string TciText
+    {
+        get => _tciText;
+        private set
+        {
+            _tciText = value;
+            OnPropertyChanged();
+        }
+    }
+
+    private void SetTci(bool on)
+    {
+        _tci?.Dispose();
+        _tci = null;
+        if (!on)
+        {
+            TciText = "";
+            return;
+        }
+        int port = _settings.TciPort is > 0 and < 65536 ? _settings.TciPort : Remote.TciServer.DefaultPort;
+        try
+        {
+            ShareTciRadios();
+            _tci = new Remote.TciServer(new TciRadios(this), Remote.AudioStreamHub.Current, port, _settings.TciAllNetworks);
+            string where = _settings.TciAllNetworks
+                ? string.Join(" or ", Remote.StreamServer.LocalAddresses().Select(a => $"{a}:{_tci.Port}").Prepend($"localhost:{_tci.Port}"))
+                : $"localhost:{_tci.Port}";
+            TciText = $"On. In the other program, connect to {where}.";
+        }
+        catch (System.Net.Sockets.SocketException e)
+        {
+            TciText = $"Port {port} is in use by another program ({e.Message}). Set another as TciPort in settings.json.";
+        }
+    }
+
+    // What the TCI server is told about the radios: the window's view, taken each tick.
+    private void ShareTciRadios()
+    {
+        _tciRadios = [.. RadioList.Select(r => new Remote.TciRadio(r.FrequencyHz,
+            r.Mode switch { global::SimpleScanner.Dsp.Mode.Am => "am", global::SimpleScanner.Dsp.Mode.Wfm => "wfm", _ => "nfm" }, r.Level, r.AudioTag,
+            r.SquelchOn, r.SquelchDb, r.Volume <= 0 ? Remote.TciServer.QuietestDb : Math.Max(Remote.TciServer.QuietestDb, 40 * Math.Log10(r.Volume / 100)),
+            r.IsMuted, r.SelectedWidth?.Value ?? 0))];
+    }
+
+    private sealed class TciRadios(MainViewModel window) : Remote.ITciRadios
+    {
+        public IReadOnlyList<Remote.TciRadio> Radios => window._tciRadios;
+
+        public void Tune(int trx, double hz) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (trx < window.RadioList.Count) window.RadioList[trx].FrequencyHz = hz;
+        });
+
+        public void SetModulation(int trx, string modulation) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (trx < window.RadioList.Count) window.RadioList[trx].SetModeCommand.Execute(modulation.ToUpperInvariant());
+        });
+
+        private void On(int trx, Action<RadioViewModel> act) => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            if (trx < window.RadioList.Count) act(window.RadioList[trx]);
+        });
+
+        public void SetSquelchOn(int trx, bool on) => On(trx, r =>
+        {
+            if (on && !r.SquelchOn) r.SquelchDb = new RadioSettings().SquelchDb;
+            else if (!on) r.SquelchDb = RadioViewModel.SquelchOffDb;
+        });
+
+        public void SetSquelchDb(int trx, double db) => On(trx, r => r.SquelchDb = db);
+
+        // The window's volume is 0 to 100, heard as its square: 40·log10 of it is the dB.
+        public void SetVolumeDb(int trx, double db) => On(trx, r =>
+            r.Volume = db <= Remote.TciServer.QuietestDb ? 0 : Math.Round(100 * Math.Pow(10, db / 40)));
+
+        public void SetMuted(int trx, bool muted) => On(trx, r => r.IsMuted = muted);
+
+        public void SetWidth(int trx, double hz) => On(trx, r =>
+        {
+            if (r.Widths.Count > 0) r.SelectedWidth = r.Widths.MinBy(w => Math.Abs(w.Value - hz));
+        });
     }
 
     // ---- PlutoSDRs on the network ----------------------------------------------------------------
@@ -1238,6 +1357,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         foreach (var r in RadioList) r.Tick();
         StepPartners();
+        if (_tci is not null) ShareTciRadios();
         if (++_ticks % 100 == 0 && (_dirty || RadioList.Any(r => r.Dirty))) Save();
     }
 

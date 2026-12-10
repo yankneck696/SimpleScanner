@@ -79,7 +79,7 @@ What is used less, or takes more setting up, is in the tabs below them: **Groups
 
 ## Audio and squelch
 
-- **Volume** and **Mute**. Mute silences the speaker without touching the volume.
+- **Volume** and **Mute**. Mute silences this computer's speaker without touching the volume. The stream to phones and TCI programs keeps the sound, so you can mute the computer and listen elsewhere.
 - **Squelch**: set the green mark just above the bar's resting level. All the way left is squelch off.
 - **Auto** squelch also stays shut on noise, however strong: a channel must be above the mark and carry a clean signal. Useful when one squelch setting has to serve quiet and noisy bands.
 - **TSQL** is tone squelch. See **Tone squelch (TSQL)** below.
@@ -356,6 +356,21 @@ SimpleScanner can play its sound on a phone or tablet on your home network, in t
 - On an iPhone or iPad, the ringer switch must be on (not silent) to hear it, and the screen on.
 - There is no password: anyone on your home network with the address can listen while it is on. It is meant for a home network, not the internet. It stays on, or off, for the next start.
 - The sound reaches the phone about a quarter of a second after the speakers. Another port than 8765 can be set as `StreamPort` in settings.json.
+- **Mute** silences only this computer's speakers: the phone still hears the radio.
+
+# TCI
+
+TCI (Transceiver Control Interface, by Expert Electronics) lets other radio programs work with SimpleScanner over the network: loggers, band maps, remote listening programs and SDR tools.
+
+- On the **Settings** tab, switch on **TCI server for loggers and other radio programs**. The line under it gives the address to enter in the other program, such as localhost:40001.
+- **Let programs on other computers connect** is needed when the program runs on another computer. Then the line shows this computer's network addresses too. The first time, Windows asks whether to let SimpleScanner through its firewall: allow it on **private** networks. There is no password, so leave it off unless you need it.
+- Each radio is a TCI receiver, numbered from 0 in the order of the radios in the window. Each has one channel.
+- A program can read and set each radio's **frequency**, **mode** (AM, NFM, WFM), **squelch** (on/off and level), **volume**, **mute** and **filter width** (the nearest width the mode offers), read its **signal level** (asked for, or sent regularly), and take its **sound** (8, 12, 24 or 48 kHz; one or two channels; 16, 24 or 32-bit whole numbers or 32-bit floating point).
+- Whatever changes in the window (a scan stepping on, a mode button) is sent to the programs at once, as a radio would.
+- Tuning from a TCI program is like typing the frequency: a scan or trunk mode on that radio stops.
+- SimpleScanner only receives. It tells programs so, and answers "off" to transmit and tune. It has no SSB, CW or digital modes: asking for one leaves the mode as it was, so FT8 and similar decoders cannot use it.
+- Each radio's own sound goes out, at its volume. **Mute** does not stop it: mute the computer to listen only through the TCI program.
+- The port can be changed with `TciPort` in settings.json. It stays on, or off, for the next start.
 
 # Several radios
 

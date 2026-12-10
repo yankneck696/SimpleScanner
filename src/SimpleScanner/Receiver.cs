@@ -261,6 +261,16 @@ public sealed partial class Receiver : IReceiver
         return (p > 0 ? 1 - p : 1, p < 0 ? 1 + p : 1, Math.Abs(p));
     }
 
+    private volatile bool _speakerMuted;
+    private float[] _quiet = [];
+
+    /// <summary>This computer's speakers are silent; <see cref="AudioOutput"/> (the stream, TCI) still has the sound.</summary>
+    public bool SpeakerMuted
+    {
+        get => _speakerMuted;
+        set => _speakerMuted = value;
+    }
+
     public double Volume
     {
         get => _volume;
@@ -1608,7 +1618,12 @@ public sealed partial class Receiver : IReceiver
             int queued = audio.Queued;
             if (queued < count) audio.Write(Silence);           // ran dry: rebuild the cushion first
             else if (queued > TooMuch && (!open || queued > 2 * TooMuch)) return;   // the radio's clock runs fast: shed some
-            audio.Write(a);
+            if (_speakerMuted)
+            {
+                if (_quiet.Length != a.Length) _quiet = new float[a.Length];
+                audio.Write(_quiet);
+            }
+            else audio.Write(a);
         }
     }
 

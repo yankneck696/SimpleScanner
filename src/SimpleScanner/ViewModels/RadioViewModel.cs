@@ -175,6 +175,9 @@ public sealed partial class RadioViewModel : ObservableObject
     /// <summary>The receiver, for the window's link between a trunking radio and its partner.</summary>
     internal IReceiver TrunkReceiver => _rx;
 
+    /// <summary>Which sound in the window's audio hub is this radio's (for TCI); null for none.</summary>
+    public int? AudioTag => global::SimpleScanner.Remote.AudioStream.TagOf(_rx);
+
     /// <summary>In trunk mode, the serial number of the radio that takes the calls this one cannot reach; null for none.</summary>
     public string? TrunkPartner { get; set; }
 
@@ -728,11 +731,12 @@ public sealed partial class RadioViewModel : ObservableObject
 
     partial void OnVolumeChanged(double value)
     {
-        _rx.Volume = IsMuted ? 0 : value / 100;
+        _rx.Volume = value / 100;
         Dirty = true;
     }
 
-    partial void OnIsMutedChanged(bool value) => _rx.Volume = value ? 0 : Volume / 100;
+    // Only this computer's speakers: the phone stream and TCI programs keep the sound (for listening from elsewhere).
+    partial void OnIsMutedChanged(bool value) => _rx.SpeakerMuted = value;
 
     [RelayCommand]
     private void ToggleMute() => IsMuted = !IsMuted;

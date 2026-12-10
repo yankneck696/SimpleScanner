@@ -152,6 +152,14 @@ to a ticked talkgroup, and comes back after it.
   as in Multi Monitor. A conversation keeps its row through the Multi hang time; a call outside
   the 6.4 MHz is followed only when no other is held.
 
+### TCI
+
+A TCI server (protocol 1.5) for loggers, band maps and remote listening programs, off until switched on in
+Settings. Each radio is a TCI receiver: its frequency, mode, squelch, volume, mute and filter width can be read and
+set, its signal level read, and its own sound taken at 8 to 48 kHz. Receive only. Programs on this computer only,
+unless "other computers" is ticked. Mute now silences only this computer's speakers: the phone stream and TCI keep
+the sound.
+
 ### Several radios
 
 With more than one RSP plugged in, the scanner can run them together. On the Radio tab, choose a

@@ -66,6 +66,7 @@ public sealed class RemoteReceiver : IReceiver
         string? program = null, bool changeable = false)
     {
         string path = program ?? Environment.ProcessPath ?? throw new InvalidOperationException("This program's own file is not known.");
+        int tag = AudioStream.NewTag();     // the same for each helper this receiver starts
         (Stream, Stream, Action?) Connect(string? radio)
         {
             var start = new ProcessStartInfo(path)
@@ -81,6 +82,8 @@ public sealed class RemoteReceiver : IReceiver
             {
                 start.ArgumentList.Add("--audio-sink");
                 start.ArgumentList.Add(sink.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                start.ArgumentList.Add("--audio-tag");
+                start.ArgumentList.Add(tag.ToString(System.Globalization.CultureInfo.InvariantCulture));
             }
             if (sampleRate is { } rate)
             {
@@ -100,6 +103,7 @@ public sealed class RemoteReceiver : IReceiver
             });
         }
         var rx = new RemoteReceiver(Connect, freeRadios, serial, changeable);
+        AudioStream.SetTag(rx, tag);
         if (!rx._first.Wait(10000))
         {
             rx.Dispose();
@@ -408,6 +412,12 @@ public sealed class RemoteReceiver : IReceiver
     {
         get => Status.AudioDevice;
         set => Set(nameof(AudioDevice), value, s => s with { AudioDevice = value });
+    }
+
+    public bool SpeakerMuted
+    {
+        get => Status.SpeakerMuted;
+        set => Set(nameof(SpeakerMuted), value, s => s with { SpeakerMuted = value });
     }
 
     public double Volume

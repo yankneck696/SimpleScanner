@@ -42,7 +42,10 @@ internal static class Program
         at = Array.IndexOf(args, "--audio-sink");
         if (at >= 0 && at + 1 < args.Length && int.TryParse(args[at + 1], System.Globalization.CultureInfo.InvariantCulture, out int sink))
         {
-            var sender = new Remote.AudioSender(sink);
+            int tagAt = Array.IndexOf(args, "--audio-tag");
+            int tag = tagAt >= 0 && tagAt + 1 < args.Length
+                && int.TryParse(args[tagAt + 1], System.Globalization.CultureInfo.InvariantCulture, out int t) ? t : 0;
+            var sender = new Remote.AudioSender(sink, tag);
             receiver.AudioOutput += sender.Give;
         }
         ReceiverHost.Run(receiver, Console.OpenStandardInput(), output,

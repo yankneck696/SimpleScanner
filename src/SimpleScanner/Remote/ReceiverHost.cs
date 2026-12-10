@@ -206,6 +206,7 @@ internal sealed class ReceiverHost
             DigitalSource = p25 is { InCall: true, Source: not 0 } ? p25.Source : null,
             AudioDevice = rx.AudioDevice,
             Volume = rx.Volume,
+            SpeakerMuted = rx.SpeakerMuted,
             Pan = rx.Pan,
             ScanHangSeconds = rx.ScanHangSeconds,
             ScanSkipSeconds = rx.ScanSkipSeconds,

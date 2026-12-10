@@ -51,6 +51,21 @@ public static class AudioStream
     }
 
     public static short ToShort(float x) => (short)Math.Round(Math.Clamp(x, -1f, 1f) * 32767f);
+
+    /// <summary>What a helper sends first: these four bytes, then its tag (int32, little-endian).</summary>
+    public const uint Magic = 0x31415353;   // "SSA1"
+
+    private static int _lastTag;
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<object, object> Tags = new();
+
+    /// <summary>A tag for one radio's sound, new each time.</summary>
+    public static int NewTag() => Interlocked.Increment(ref _lastTag);
+
+    /// <summary>Note which tag a receiver's sound comes with (kept across helper restarts).</summary>
+    public static void SetTag(object receiver, int tag) => Tags.AddOrUpdate(receiver, tag);
+
+    /// <summary>The tag a receiver's sound comes with; null when it sends none.</summary>
+    public static int? TagOf(object receiver) => Tags.TryGetValue(receiver, out var t) ? (int)t : null;
 }
 
 /// <summary>
@@ -64,9 +79,9 @@ public sealed class AudioSender : IDisposable
     private (float L, float R)? _held;
     private volatile bool _closed;
 
-    public AudioSender(int port)
+    public AudioSender(int port, int tag = 0)
     {
-        _thread = new Thread(() => Send(port)) { IsBackground = true, Name = "audio to the window" };
+        _thread = new Thread(() => Send(port, tag)) { IsBackground = true, Name = "audio to the window" };
         _thread.Start();
     }
 
@@ -78,13 +93,17 @@ public sealed class AudioSender : IDisposable
         if (bytes.Length > 0) _queue.TryAdd(bytes);
     }
 
-    private void Send(int port)
+    private void Send(int port, int tag)
     {
         try
         {
             using var tcp = new TcpClient { NoDelay = true };
             tcp.Connect(IPAddress.Loopback, port);
             using var stream = tcp.GetStream();
+            var head = new byte[8];
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(head, AudioStream.Magic);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(head.AsSpan(4), tag);
+            stream.Write(head);
             foreach (var block in _queue.GetConsumingEnumerable())
                 stream.Write(block);
         }
@@ -146,10 +165,13 @@ public sealed class AudioStreamHub : IDisposable
         }
     }
 
-    /// <summary>A listener: the mixed stream's bytes, from now on, until disposed. One too slow to keep up loses some.</summary>
-    public Listener Subscribe()
+    /// <summary>
+    /// A listener: the mixed stream's bytes, from now on, until disposed; with a tag, only the sound of the radio sent
+    /// with it (<see cref="AudioStream.NewTag"/>), silence while it sends none. One too slow to keep up loses some.
+    /// </summary>
+    public Listener Subscribe(int? tag = null)
     {
-        var l = new Listener(this);
+        var l = new Listener(this) { Tag = tag };
         lock (_gate) _listeners.Add(l);
         return l;
     }
@@ -176,6 +198,7 @@ public sealed class AudioStreamHub : IDisposable
         var clock = Stopwatch.StartNew();
         long done = 0;      // frames mixed since the start
         var mix = Array.Empty<int>();
+        var own = Array.Empty<int>();
         while (!_stop.IsCancellationRequested)
         {
             Thread.Sleep(TickMs);
@@ -190,19 +213,49 @@ public sealed class AudioStreamHub : IDisposable
                 sources = [.. _sources];
                 listeners = [.. _listeners];
             }
-            if (mix.Length < 2 * frames) mix = new int[2 * frames];
-            Array.Clear(mix, 0, 2 * frames);
-            foreach (var s in sources) s.TakeInto(mix, frames);
-            if (listeners.Length == 0) continue;
-            var bytes = new byte[frames * AudioStream.BytesPerFrame];
-            for (int k = 0; k < 2 * frames; k++)
+            if (mix.Length < 2 * frames)
             {
-                short v = (short)Math.Clamp(mix[k], short.MinValue, short.MaxValue);
-                bytes[2 * k] = (byte)v;
-                bytes[2 * k + 1] = (byte)(v >> 8);
+                mix = new int[2 * frames];
+                own = new int[2 * frames];
             }
-            foreach (var l in listeners) l.Offer(bytes);
+            Array.Clear(mix, 0, 2 * frames);
+            var byTag = new Dictionary<int, int[]>();
+            foreach (var l in listeners)
+                if (l.Tag is int t && !byTag.ContainsKey(t)) byTag[t] = new int[2 * frames];
+            foreach (var s in sources)
+            {
+                Array.Clear(own, 0, 2 * frames);
+                s.TakeInto(own, frames);
+                for (int k = 0; k < 2 * frames; k++) mix[k] += own[k];
+                if (byTag.TryGetValue(s.Tag, out var mine))
+                    for (int k = 0; k < 2 * frames; k++) mine[k] += own[k];
+            }
+            if (listeners.Length == 0) continue;
+            byte[]? all = null;
+            var tagged = new Dictionary<int, byte[]>();
+            foreach (var l in listeners)
+            {
+                byte[] bytes;
+                if (l.Tag is int t)
+                {
+                    if (!tagged.TryGetValue(t, out bytes!)) tagged[t] = bytes = ToBytes(byTag[t], frames);
+                }
+                else bytes = all ??= ToBytes(mix, frames);
+                l.Offer(bytes);
+            }
         }
+    }
+
+    private static byte[] ToBytes(int[] samples, int frames)
+    {
+        var bytes = new byte[frames * AudioStream.BytesPerFrame];
+        for (int k = 0; k < 2 * frames; k++)
+        {
+            short v = (short)Math.Clamp(samples[k], short.MinValue, short.MaxValue);
+            bytes[2 * k] = (byte)v;
+            bytes[2 * k + 1] = (byte)(v >> 8);
+        }
+        return bytes;
     }
 
     public void Dispose()
@@ -221,6 +274,9 @@ public sealed class AudioStreamHub : IDisposable
         private bool _primed;
         public bool Closed { get; private set; }
 
+        /// <summary>The radio's tag, from the first bytes it sends; 0 for none.</summary>
+        public int Tag { get; private set; }
+
         public void Read(TcpClient client)
         {
             using (client)
@@ -229,6 +285,9 @@ public sealed class AudioStreamHub : IDisposable
                 {
                     var stream = client.GetStream();
                     var buffer = new byte[8192];
+                    stream.ReadExactly(buffer, 0, 8);
+                    if (System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(buffer) != AudioStream.Magic) return;
+                    Tag = System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(buffer.AsSpan(4));
                     int carry = 0;
                     while (true)
                     {
@@ -242,9 +301,9 @@ public sealed class AudioStreamHub : IDisposable
                         if (carry > 0) buffer[0] = buffer[whole];
                     }
                 }
-                catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException) { }
+                catch (Exception e) when (e is IOException or SocketException or ObjectDisposedException or EndOfStreamException) { }
+                finally { Closed = true; }
             }
-            Closed = true;
         }
 
         // The oldest goes when it is full.
@@ -279,6 +338,9 @@ public sealed class AudioStreamHub : IDisposable
     /// <summary>One listener's share of the stream.</summary>
     public sealed class Listener(AudioStreamHub hub) : IDisposable
     {
+        /// <summary>Only this radio's sound (see <see cref="Subscribe"/>); null for all mixed.</summary>
+        public int? Tag { get; init; }
+
         private readonly BlockingCollection<byte[]> _queue = new(boundedCapacity: 50);
 
         internal void Offer(byte[] bytes)
