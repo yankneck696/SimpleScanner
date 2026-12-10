@@ -27,6 +27,13 @@ public partial class App : Application
             FillLocations(store);
             var settings = Settings.Load();
             Radio.Pluto.PlutoSource.NetworkAddresses = settings.PlutoAddresses ?? [];
+            // Where the helpers send their sound, for the stream to the home network (off until switched on).
+            try
+            {
+                Remote.AudioStreamHub.Current = new Remote.AudioStreamHub();
+                Remote.RemoteReceiver.AudioSinkPort = Remote.AudioStreamHub.Current.Port;
+            }
+            catch (System.Net.Sockets.SocketException) { }
             // The radios marked for use that are plugged in, the one used last first. Each runs in a helper
             // program of its own: the SDRplay software lets one program open one radio only, and a radio whose
             // USB link jams is restarted in a fresh helper (see Remote.RemoteReceiver). The first is the
@@ -40,7 +47,9 @@ public partial class App : Application
                 // Without its helper the radio is run in this program, as it once always was.
                 Radio.RadioLog.Write($"{firstSerial ?? "radio"}: no helper ({e.Message}); run in the app");
                 var (source, rate) = Radio.RadioCatalog.Create(firstSerial);
-                first = new Receiver(source, sampleRate: rate);
+                var local = new Receiver(source, sampleRate: rate);
+                if (Remote.AudioStreamHub.Current is { } hub) local.AudioOutput += new Remote.AudioSender(hub.Port).Give;
+                first = local;
             }
             var receivers = new List<IReceiver> { first };
             string trouble = "";

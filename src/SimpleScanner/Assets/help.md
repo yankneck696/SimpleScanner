@@ -346,6 +346,17 @@ What to know about it:
 
 In both, a channel you have edited is never overwritten by a later import.
 
+# Streaming to a phone or tablet
+
+SimpleScanner can play its sound on a phone or tablet on your home network, in the web browser, with no app to install.
+
+- On the **Settings** tab, switch on **Stream the sound to phones and tablets on the home network**. A line under it gives the address to open, such as http://192.168.1.20:8765/.
+- On the phone, open that address and press **Play**. Every radio is heard, with left and right as SimpleScanner plays them (see **Left, centre or right by group**). **Stop** stops it; the page has its own volume.
+- The first time, Windows asks whether to let SimpleScanner through its firewall: allow it on **private** networks. If the phone cannot open the page, that permission is the first thing to check.
+- On an iPhone or iPad, the ringer switch must be on (not silent) to hear it, and the screen on.
+- There is no password: anyone on your home network with the address can listen while it is on. It is meant for a home network, not the internet. It stays on, or off, for the next start.
+- The sound reaches the phone about a quarter of a second after the speakers. Another port than 8765 can be set as `StreamPort` in settings.json.
+
 # Several radios
 
 With more than one RSP plugged in, the scanner can run them together.

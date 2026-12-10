@@ -885,6 +885,17 @@
                 </Grid>
               </StackPanel>
             </Border>
+            <Border Classes="card" VerticalAlignment="Top">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="head" Text="STREAM" />
+                <CheckBox Classes="switch" IsChecked="{Binding StreamOn}" Content="Stream the sound to phones and tablets on the home network"
+                          ToolTip.Tip="Every radio's sound, as it plays here (left and right too), for a web browser on your home network: open the address shown and press Play." />
+                <TextBlock Text="{Binding StreamText}" TextWrapping="Wrap" FontWeight="SemiBold"
+                           IsVisible="{Binding StreamText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                <TextBlock Classes="label" TextWrapping="Wrap" FontSize="11"
+                           Text="No password: anyone on your home network with the address can listen while this is on. The first time, Windows asks whether to let SimpleScanner through its firewall: allow it on private networks." />
+              </StackPanel>
+            </Border>
           </c:CardColumns>
         </ScrollViewer>
       </TabItem>

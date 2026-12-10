@@ -37,7 +37,15 @@ internal static class Program
         var (source, rate) = Radio.RadioCatalog.Create(serial.Length > 0 ? serial : null, any, helper: true);
         int at = Array.IndexOf(args, "--rate");
         if (at >= 0 && at + 1 < args.Length) rate = double.Parse(args[at + 1], System.Globalization.CultureInfo.InvariantCulture);
-        ReceiverHost.Run(new Receiver(source, sampleRate: rate), Console.OpenStandardInput(), output,
+        var receiver = new Receiver(source, sampleRate: rate);
+        // The radio's sound also to the window, for the stream to the home network (see AudioStreamHub).
+        at = Array.IndexOf(args, "--audio-sink");
+        if (at >= 0 && at + 1 < args.Length && int.TryParse(args[at + 1], System.Globalization.CultureInfo.InvariantCulture, out int sink))
+        {
+            var sender = new Remote.AudioSender(sink);
+            receiver.AudioOutput += sender.Give;
+        }
+        ReceiverHost.Run(receiver, Console.OpenStandardInput(), output,
             handOver: source is SdrPlaySource sdr ? ask => sdr.HandOver += ask : null);
     }
 

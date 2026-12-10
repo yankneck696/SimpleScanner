@@ -293,6 +293,7 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel(Settings settings, IReadOnlyList<IReceiver> receivers, MemoryStore memories, Trunk.TrunkStore? trunks = null)
     {
         _settings = settings;
+        if (settings.StreamOn) SetStream(true);
         _memories = memories;
         _trunks = trunks ?? new Trunk.TrunkStore(memories.FilePath);
         var radios = new List<RadioViewModel>();
@@ -390,6 +391,65 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     // ---- several radios ----------------------------------------------------------------------
+
+    // ---- the stream to the home network -----------------------------------------------------------
+
+    private Remote.StreamServer? _stream;
+    private string _streamText = "";
+
+    /// <summary>The sound streamed to phones and tablets on the home network (see Remote.StreamServer); kept for the next start.</summary>
+    public bool StreamOn
+    {
+        get => _stream is not null;
+        set
+        {
+            if (value == StreamOn) return;
+            SetStream(value);
+            _settings.StreamOn = _stream is not null;
+            _settings.Save();
+            OnPropertyChanged();
+        }
+    }
+
+    /// <summary>Where to listen, or why it could not start; empty while off.</summary>
+    public string StreamText
+    {
+        get => _streamText;
+        private set
+        {
+            _streamText = value;
+            OnPropertyChanged();
+        }
+    }
+
+    private void SetStream(bool on)
+    {
+        _stream?.Dispose();
+        _stream = null;
+        if (!on)
+        {
+            StreamText = "";
+            return;
+        }
+        if (Remote.AudioStreamHub.Current is not { } hub)
+        {
+            StreamText = "The stream could not be started: the radios' sound is not being gathered (see SimpleScanner.log).";
+            return;
+        }
+        int port = _settings.StreamPort is > 0 and < 65536 ? _settings.StreamPort : Remote.StreamServer.DefaultPort;
+        try
+        {
+            _stream = new Remote.StreamServer(hub, port);
+            var addresses = _stream.Addresses;
+            StreamText = addresses.Count == 0
+                ? $"On, at port {_stream.Port}, but this computer is on no network."
+                : $"On your phone or tablet, open {string.Join(" or ", addresses)} and press Play.";
+        }
+        catch (System.Net.Sockets.SocketException e)
+        {
+            StreamText = $"Port {port} is in use by another program ({e.Message}). Set another as StreamPort in settings.json.";
+        }
+    }
 
     // ---- PlutoSDRs on the network ----------------------------------------------------------------
 

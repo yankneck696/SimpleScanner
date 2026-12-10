@@ -19,6 +19,9 @@ namespace SimpleScanner.Remote;
 /// </summary>
 public sealed class RemoteReceiver : IReceiver
 {
+    /// <summary>The port on this computer where the window takes the radios' sound for the stream (AudioStreamHub); null for none.</summary>
+    public static int? AudioSinkPort { get; set; }
+
     private Stream _to;
     private Action? _closed;
     private readonly object _gate = new();
@@ -74,6 +77,11 @@ public sealed class RemoteReceiver : IReceiver
             start.ArgumentList.Add("--radio-host");
             start.ArgumentList.Add(radio ?? "");
             if (changeable) start.ArgumentList.Add("--any");
+            if (AudioSinkPort is int sink)
+            {
+                start.ArgumentList.Add("--audio-sink");
+                start.ArgumentList.Add(sink.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            }
             if (sampleRate is { } rate)
             {
                 start.ArgumentList.Add("--rate");

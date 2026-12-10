@@ -101,6 +101,10 @@ public sealed class Settings
     /// <summary>Network addresses of PlutoSDRs (a PlutoSky R2 or Pluto+ on Ethernet, say), host names or IP addresses.
     /// Those that answer are offered with the radios on USB.</summary>
     public List<string>? PlutoAddresses { get; set; } = [];
+    /// <summary>The sound streamed to the home network, for a phone's browser (see Remote.StreamServer).</summary>
+    public bool StreamOn { get; set; }
+    /// <summary>The port it is streamed on.</summary>
+    public int StreamPort { get; set; } = Remote.StreamServer.DefaultPort;
     /// <summary>The radio a scan group is given to: group name to serial number. A group not here goes to any radio.</summary>
     public Dictionary<string, string> GroupRadio { get; set; } = [];
     /// <summary>The memory group shown, which is also the one scanned.</summary>
