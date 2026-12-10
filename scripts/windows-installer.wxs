@@ -2,24 +2,34 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- SPDX-FileCopyrightText: 2026 KC2RGW Chris -->
 <!--
-  Windows Installer package (MSI) for SimpleScanner, WiX Toolset 5. Built by CI after scripts/make-windows.sh:
-    wix build -arch x64 -d AppVersion=<ver> -d SourceDir=<program folder> scripts/windows-installer.wxs -o <file>.msi
+  Windows Installer package (MSI) for SimpleScanner, WiX Toolset 5 with its UI and Util extensions. Built by CI after
+  scripts/make-windows.sh:
+    wix build -arch x64 -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -d AppVersion=<ver>
+              -d SourceDir=<program folder> scripts/windows-installer.wxs -o <file>.msi
   Run from the top of the repository: the icon's path is relative to it.
   Output: artifacts/SimpleScanner-<ver>-win-x64.msi
 
   Beside the setup program (windows-installer.iss), for those who deploy with MSIs. It installs for every user of the
-  computer, in Program Files\SimpleScanner (so it asks for an administrator), with a Start menu entry; a newer MSI
-  replaces an older one. The two are separate installs: use one or the other. Settings and stored channels live in
-  %LOCALAPPDATA%\SimpleScanner, outside the program folder, so upgrades keep them and uninstalling leaves them.
+  computer, in Program Files\SimpleScanner unless another folder is chosen (so it asks for an administrator). Its pages:
+  welcome, folder, shortcuts (Start menu and desktop, each a tick), ready, and at the end a tick to start SimpleScanner.
+  Windows lets no installer pin to the taskbar: the shortcuts page says how to.
+  Each MSI replaces any SimpleScanner MSI installed before, of the same version too (builds share one), closing
+  SimpleScanner first if it is running. Settings and stored channels live in %LOCALAPPDATA%\SimpleScanner, outside the
+  program folder, so upgrades keep them and uninstalling leaves them.
+  Unattended: msiexec /i SimpleScanner.msi /qn [STARTMENUSHORTCUT=""] [DESKTOPSHORTCUT=""] (an empty value: none).
   Not code-signed: SmartScreen warns the first time. The SDRplay API, libiio and librtlsdr are not included.
 -->
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <!-- The UpgradeCode identifies SimpleScanner's MSI to Windows across versions: never change it. -->
   <Package Name="SimpleScanner" Manufacturer="KC2RGW" Version="$(var.AppVersion)"
            UpgradeCode="92F21CCA-BFC3-4ECD-A695-1ED78D2917BD" Scope="perMachine" Compressed="yes" InstallerVersion="500">
     <SummaryInformation Description="SimpleScanner $(var.AppVersion)" />
-    <!-- Builds share the version number: each one replaces whatever SimpleScanner MSI is there. -->
-    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of SimpleScanner is already installed." />
+    <!-- Builds share the version number: each one replaces whatever SimpleScanner MSI is there. The old one is removed
+         before the new one is put in, so nothing of it can stay behind. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" Schedule="afterInstallInitialize"
+                  DowngradeErrorMessage="A newer version of SimpleScanner is already installed." />
     <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
 
     <Icon Id="SimpleScanner.ico" SourceFile="src\SimpleScanner\Assets\icon.ico" />
@@ -29,22 +39,80 @@
     <!-- Windows 10 or later. -->
     <Launch Condition="Installed OR VersionNT >= 603" Message="SimpleScanner needs Windows 10 or later." />
 
+    <!-- A SimpleScanner that is running (the window and its radio helpers) is closed before its files are replaced or
+         removed: asked first, then ended after a few seconds. -->
+    <util:CloseApplication Id="CloseSimpleScanner" Target="SimpleScanner.exe" CloseMessage="yes" EndSessionMessage="yes"
+                           TerminateProcess="1" Timeout="5" RebootPrompt="no" />
+
+    <!-- The shortcuts: both ticked to start with. -->
+    <Property Id="STARTMENUSHORTCUT" Value="1" />
+    <Property Id="DESKTOPSHORTCUT" Value="1" />
+
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="SimpleScanner" />
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="DesktopFolder" />
 
     <Feature Id="Main" Title="SimpleScanner" Level="1">
-      <!-- Every file of the program folder, but the program itself, which carries the Start menu entry. -->
       <Files Directory="INSTALLFOLDER" Include="$(var.SourceDir)\**">
         <Exclude Files="$(var.SourceDir)\SimpleScanner.exe" />
       </Files>
       <Component Directory="INSTALLFOLDER">
-        <File Id="SimpleScannerExe" Source="$(var.SourceDir)\SimpleScanner.exe" KeyPath="yes">
-          <Shortcut Id="StartMenuShortcut" Name="SimpleScanner" Directory="ProgramMenuFolder"
-                    WorkingDirectory="INSTALLFOLDER" Icon="SimpleScanner.ico" Advertise="no" />
-        </File>
+        <File Id="SimpleScannerExe" Source="$(var.SourceDir)\SimpleScanner.exe" KeyPath="yes" />
+      </Component>
+      <Component Id="StartMenuShortcut" Directory="ProgramMenuFolder" Condition="STARTMENUSHORTCUT">
+        <Shortcut Id="StartMenuShortcut" Name="SimpleScanner" Target="[#SimpleScannerExe]"
+                  WorkingDirectory="INSTALLFOLDER" Icon="SimpleScanner.ico" />
+        <RegistryValue Root="HKMU" Key="Software\SimpleScanner\Installer" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+      <Component Id="DesktopShortcut" Directory="DesktopFolder" Condition="DESKTOPSHORTCUT">
+        <Shortcut Id="DesktopShortcut" Name="SimpleScanner" Target="[#SimpleScannerExe]"
+                  WorkingDirectory="INSTALLFOLDER" Icon="SimpleScanner.ico" />
+        <RegistryValue Root="HKMU" Key="Software\SimpleScanner\Installer" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
       </Component>
     </Feature>
+
+    <!-- The pages: the standard ones with a folder to choose, and one of shortcuts between the folder and Install. -->
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Start SimpleScanner" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1" />
+    <Property Id="WixShellExecTarget" Value="[#SimpleScannerExe]" />
+    <CustomAction Id="StartSimpleScanner" DllEntry="WixShellExec" Impersonate="yes"
+                  BinaryRef="Wix4UtilCA_$(sys.BUILDARCHSHORT)" />
+    <UI>
+      <Dialog Id="ShortcutsDlg" Width="370" Height="270" Title="!(loc.InstallDirDlg_Title)">
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="!(loc.WixUINext)">
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" />
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="!(loc.WixUIBack)">
+          <Publish Event="NewDialog" Value="InstallDirDlg" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="!(loc.WixUICancel)">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="!(loc.InstallDirDlgBannerBitmap)" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Title}Shortcuts" />
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="Where SimpleScanner can be started from." />
+        <Control Id="StartMenu" Type="CheckBox" X="20" Y="60" Width="330" Height="17" Property="STARTMENUSHORTCUT"
+                 CheckBoxValue="1" Text="In the Start menu" />
+        <Control Id="Desktop" Type="CheckBox" X="20" Y="82" Width="330" Height="17" Property="DESKTOPSHORTCUT"
+                 CheckBoxValue="1" Text="On the desktop" />
+        <Control Id="Taskbar" Type="Text" X="20" Y="112" Width="330" Height="40" NoPrefix="yes"
+                 Text="On the taskbar: Windows lets no installer put it there. After installing, open the Start menu, right-click SimpleScanner and choose Pin to taskbar (or Pin to Start)." />
+      </Dialog>
+      <!-- No licence page: from the welcome page straight to the folder. The later NewDialog of a button wins. -->
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg" Order="2" Condition="NOT Installed" />
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="2" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="ShortcutsDlg" Order="5"
+               Condition="WIXUI_DONTVALIDATEPATH OR WIXUI_INSTALLDIR_VALID=&quot;1&quot;" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="ShortcutsDlg" Order="5" Condition="NOT Installed" />
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="StartSimpleScanner" Order="2"
+               Condition="WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed" />
+    </UI>
   </Package>
 </Wix>

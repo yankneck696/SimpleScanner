@@ -215,10 +215,18 @@ jobs:
         shell: pwsh
         run: |
           dotnet tool install --global wix --version 5.0.2
+          wix extension add -g WixToolset.UI.wixext/5.0.2 WixToolset.Util.wixext/5.0.2
+          if ($LASTEXITCODE -ne 0) { throw "wix extension add failed: $LASTEXITCODE" }
           $dir = (Get-Item artifacts/win/SimpleScanner-*).FullName
           $ver = (Select-Xml -Path src/SimpleScanner/SimpleScanner.csproj -XPath '//Version').Node.InnerText
-          wix build -arch x64 -d "AppVersion=$ver" -d "SourceDir=$dir" scripts/windows-installer.wxs -o "artifacts/SimpleScanner-$ver-win-x64.msi"
+          $wixArgs = 'build', '-arch', 'x64', '-ext', 'WixToolset.UI.wixext', '-ext', 'WixToolset.Util.wixext',
+                     '-d', "AppVersion=$ver", '-d', "SourceDir=$dir", 'scripts/windows-installer.wxs'
+          wix @wixArgs -o "artifacts/SimpleScanner-$ver-win-x64.msi"
           if ($LASTEXITCODE -ne 0) { throw "wix failed: $LASTEXITCODE" }
+          # A second build of the same version, as the next one will be, to show that it replaces the first.
+          New-Item -ItemType Directory -Force upgrade-test | Out-Null
+          wix @wixArgs -o "upgrade-test/SimpleScanner-again.msi"
+          if ($LASTEXITCODE -ne 0) { throw "wix (second build) failed: $LASTEXITCODE" }
           Get-Item artifacts/*.msi | Format-Table Name, Length
       - uses: actions/upload-artifact@v4
         with:
@@ -236,11 +244,31 @@ jobs:
             if (-not (Test-Path "$dir\$f")) { throw "the MSI left out $f" }
           }
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\SimpleScanner.lnk")) { throw 'the MSI made no Start menu entry' }
+          $desktop = "$env:PUBLIC\Desktop\SimpleScanner.lnk"
+          if (-not (Test-Path $desktop)) { throw 'the MSI made no desktop shortcut' }
           ./scripts/smoke-windows.ps1 $dir "$pwd/windows-msi-screenshot.png"
-          $p = Start-Process msiexec.exe -ArgumentList '/x', "`"$msi`"", '/qn', '/norestart' -Wait -PassThru
+          function Installed { @(Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*',
+                                 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*' -ErrorAction SilentlyContinue |
+                                 Where-Object { $_.DisplayName -eq 'SimpleScanner' -and $_.WindowsInstaller -eq 1 }) }
+          if ((Installed).Count -ne 1) { throw "after one install, $((Installed).Count) SimpleScanner MSIs are listed" }
+          # The next build, same version, without the desktop shortcut: it must take the first one's place, while that runs.
+          $running = Start-Process "$dir\SimpleScanner.exe" -PassThru
+          Start-Sleep -Seconds 8
+          $again = (Get-Item upgrade-test/SimpleScanner-again.msi).FullName
+          $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$again`"", '/qn', '/norestart', 'DESKTOPSHORTCUT=""', '/l*v', 'msi-upgrade.log' -Wait -PassThru
+          if ($p.ExitCode -notin 0, 3010) { Get-Content msi-upgrade.log -Tail 60; throw "msiexec /i (upgrade) failed: $($p.ExitCode)" }
+          if ((Installed).Count -ne 1) { Get-Content msi-upgrade.log -Tail 60; throw "after the upgrade, $((Installed).Count) SimpleScanner MSIs are listed" }
+          if (Test-Path $desktop) { throw 'the desktop shortcut stayed, though not asked for' }
+          if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\SimpleScanner.lnk")) { throw 'the upgrade lost the Start menu entry' }
+          if (-not (Test-Path "$dir\SimpleScanner.exe")) { throw 'the upgrade left no program' }
+          if (-not $running.HasExited) { Write-Host 'note: the first SimpleScanner was still running after the upgrade'; Stop-Process -Id $running.Id -Force }
+          $code = (Installed)[0].PSChildName
+          $p = Start-Process msiexec.exe -ArgumentList '/x', $code, '/qn', '/norestart' -Wait -PassThru
           if ($p.ExitCode -ne 0) { throw "msiexec /x failed: $($p.ExitCode)" }
           if (Test-Path "$dir\SimpleScanner.exe") { throw 'removing the MSI left the program behind' }
-          Write-Host "MSI installed in $dir, started, and removed"
+          if ((Installed).Count -ne 0) { throw 'removing the MSI left it listed' }
+          if (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\SimpleScanner.lnk") { throw 'removing the MSI left the Start menu entry' }
+          Write-Host "MSI installed in $dir, started, replaced by the next build while running, and removed"
       - name: Uninstall it
         shell: pwsh
         run: |
