@@ -647,13 +647,18 @@
                       </ItemsControl.ItemsPanel>
                       <ItemsControl.DataTemplates>
                         <DataTemplate DataType="vm:TalkgroupCategoryRow">
-                          <CheckBox IsChecked="{Binding Listen}" Height="22" Margin="0,0,8,0" ToolTip.Tip="{Binding Tip}"
-                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
-                            <DockPanel>
-                              <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Classes="label" />
-                              <TextBlock Classes="head" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                            </DockPanel>
-                          </CheckBox>
+                          <DockPanel Height="22" Margin="0,0,8,0">
+                            <!-- Where the group's calls play: Centre, Left or Right -->
+                            <Button DockPanel.Dock="Right" Classes="seg" Content="{Binding PlaceText}" Command="{Binding NextPlaceCommand}"
+                                    Width="28" Height="20" Padding="0" FontSize="11" Margin="6,0,0,0" ToolTip.Tip="{Binding PlaceTip}" />
+                            <CheckBox IsChecked="{Binding Listen}" ToolTip.Tip="{Binding Tip}"
+                                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                              <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding CountText}" Classes="label" />
+                                <TextBlock Classes="head" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                              </DockPanel>
+                            </CheckBox>
+                          </DockPanel>
                         </DataTemplate>
                         <DataTemplate DataType="vm:TalkgroupRow">
                           <CheckBox IsChecked="{Binding Listen}" Height="22" Margin="14,0,8,0" ToolTip.Tip="{Binding Tip}"

@@ -48,6 +48,8 @@ public sealed class RadioSettings
     public int? TrunkSystem { get; set; }
     /// <summary>Trunk mode: the site chosen, by its RadioReference site number; null for none.</summary>
     public int? TrunkSite { get; set; }
+    /// <summary>Where calls of each talkgroup group (category) play: -1 left, 0 centre, 1 right; groups not listed play in the centre.</summary>
+    public Dictionary<string, double>? TrunkPlaces { get; set; }
     /// <summary>The radio was in trunk mode when last saved.</summary>
     public bool Trunking { get; set; }
 }

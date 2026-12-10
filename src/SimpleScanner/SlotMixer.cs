@@ -20,11 +20,13 @@ internal sealed class SlotSound
     // Set under the receiver's lock.
     private int _seat, _takes;
     private bool _holding;
+    private double? _fixed;
 
     // As they were when the block was given, and the mixer's own: on the DSP thread only.
     private float[] _left = [], _right = [];
     private int _mixSeat, _mixTakes, _seenTakes;
     private bool _mixHolding;
+    private double? _mixFixed;
 
     /// <summary>The seat it was last given: 0 to 3, see <see cref="SlotMixer.SeatPosition"/>.</summary>
     public int Seat => _seat;
@@ -51,6 +53,16 @@ internal sealed class SlotSound
     public void Leave() => _holding = false;
 
     /// <summary>
+    /// A place of its own between the left speaker (-1) and the right (1), whatever its seat and however many play:
+    /// a trunked call's, set by its talkgroup's group (see <see cref="Trunk.TrunkFilter.Places"/>). Null: by its seat.
+    /// </summary>
+    public double? FixedPlace
+    {
+        get => _fixed;
+        set => _fixed = value is double v && double.IsFinite(v) ? Math.Clamp(v, -1, 1) : null;
+    }
+
+    /// <summary>
     /// One block of the slot's audio, and whether its squelch is open. To be called for every block the
     /// slot's channel was worked on, with no samples if the block gave none: a slot that is not given a
     /// block is out of the mix, and what was left of its sound is thrown away.
@@ -71,6 +83,7 @@ internal sealed class SlotSound
         _mixSeat = _seat;
         _mixHolding = _holding;
         _mixTakes = _takes;
+        _mixFixed = _fixed;
     }
 
     // ---- for the mixer, on the DSP thread ----
@@ -79,6 +92,7 @@ internal sealed class SlotSound
     internal bool Open { get; private set; }
     internal bool MixHolding => _mixHolding;
     internal int MixSeat => _mixSeat;
+    internal double? MixFixed => _mixFixed;
     /// <summary>Its samples are being played in step with the others': they wait for it, and it for them.</summary>
     internal bool InStep { get; set; }
 
@@ -106,7 +120,7 @@ internal sealed class SlotSound
             if (Gain == 0) Position = place;
         }
         // From the centre to its seat, or back, in the glide time.
-        double glide = Math.Abs(SlotMixer.SeatPosition(_mixSeat)) / (SlotMixer.GlideSeconds * ChannelReceiver.AudioRate);
+        double glide = Math.Max(Math.Abs(_mixFixed ?? SlotMixer.SeatPosition(_mixSeat)), 0.33) / (SlotMixer.GlideSeconds * ChannelReceiver.AudioRate);
         float g = Gain;
         double p = Position;
         Given = false;
@@ -267,7 +281,8 @@ internal sealed class SlotMixer
         foreach (var s in slots)
         {
             if (!s.Given) continue;
-            double place = !s.MixHolding ? s.Position : holding == 1 ? 0 : SeatPosition(s.MixSeat);
+            // A place of its own while it holds its channel; else the centre alone, or its seat among others.
+            double place = !s.MixHolding ? s.Position : s.MixFixed ?? (holding == 1 ? 0 : SeatPosition(s.MixSeat));
             s.MixInto(frames, n, add, s.Open ? target : 0f, place);
             add = true;
         }

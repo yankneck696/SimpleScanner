@@ -179,4 +179,80 @@ public class TrunkPartnerTests
         json = System.Text.Json.JsonSerializer.Serialize(heard, Remote.WireMessage.Json);
         Assert.Equal(heard, System.Text.Json.JsonSerializer.Deserialize<TrunkFollowing>(json, Remote.WireMessage.Json));
     }
+
+    // ---- where a group's calls play ---------------------------------------------------------------
+
+    // The loudest second of each speaker, over a time.
+    private static (double Left, double Right) SidesRms(Receiver rx, double seconds)
+    {
+        var heard = new List<float>();
+        void Take(ReadOnlySpan<float> a)
+        {
+            lock (heard)
+                foreach (float x in a) heard.Add(x);
+        }
+        rx.AudioOutput += Take;
+        Thread.Sleep((int)(seconds * 1000));
+        rx.AudioOutput -= Take;
+        double l = 0, r = 0;
+        lock (heard)
+            for (int k = 0; k + 1 < heard.Count; k += 2)
+            {
+                l += heard[k] * (double)heard[k];
+                r += heard[k + 1] * (double)heard[k + 1];
+            }
+        int n = Math.Max(1, heard.Count / 2);
+        return (Math.Sqrt(l / n), Math.Sqrt(r / n));
+    }
+
+    [Fact]
+    public void ACallOfAGroupPlacedLeftPlaysOnTheLeft()
+    {
+        var source = new FakeSource();
+        source.Add(ControlHz, 0.05, deviation: Disc("p25_trunk_follow_24k.raw"));
+        source.Add(InsideHz, 0.05, deviation: Disc("p25_call_24k.raw"));
+        using var rx = new Receiver(source, playAudio: false, sampleRate: 2.4e6);
+        rx.Start();
+        rx.StartTrunk(Site(ControlHz), Ticked(1234) with { Places = new() { [1234] = -1 } });
+        Assert.True(Wait(() => rx.Trunk?.Active?.Talkgroup == 1234, 4), "the call was not followed");
+        Assert.True(Wait(() => rx.Trunk?.Active?.Flags.HasFlag(TrunkCallFlags.Voice) == true, 4), "no speech decoded");
+        var (left, right) = SidesRms(rx, 1);
+        Assert.True(left > 0.01, $"no speech heard: left {left:0.0000}");
+        Assert.True(left > 4 * right, $"not on the left: left {left:0.0000}, right {right:0.0000}");
+    }
+
+    [Fact]
+    public void TheSecondRadioPlaysAHandedCallAtItsGroupsPlace()
+    {
+        var a = new FakeSource();
+        a.Add(ControlHz, 0.05, deviation: Disc("p25_trunk_follow_24k.raw"));
+        using var control = new Receiver(a, playAudio: false, sampleRate: 2.4e6);
+        control.Start();
+        var b = new FakeSource();
+        b.Add(OutsideHz, 0.05, deviation: Disc("p25_call_24k.raw"));
+        using var partner = new Receiver(b, playAudio: false, sampleRate: 2.4e6);
+        partner.Start();
+        using var link = new TrunkPartnerLink(control, partner);
+        using var _ = Stepping(link);
+        control.StartTrunk(Site(ControlHz), Ticked(1235) with { Places = new() { [1235] = 1 } });
+        Assert.True(Wait(() => control.Trunk?.Handoff is { Place: 1.0 }, 6), $"no call handed with its place: {control.Trunk?.Handoff}");
+        Assert.True(Wait(() => control.Trunk?.Active?.Flags.HasFlag(TrunkCallFlags.Voice) == true, 4), "no speech came back from the partner");
+        var (left, right) = SidesRms(partner, 1);
+        Assert.True(right > 0.01, $"no speech heard: right {right:0.0000}");
+        Assert.True(right > 4 * left, $"not on the right: left {left:0.0000}, right {right:0.0000}");
+    }
+
+    [Fact]
+    public void PlacesTravelWithTheFilter()
+    {
+        var filter = Ticked(1, 2) with { Places = new() { [1] = -1, [2] = 1 } };
+        Assert.Equal(-1, filter.PlaceOf(1));
+        Assert.Equal(1, filter.PlaceOf(2));
+        Assert.Null(filter.PlaceOf(3));
+        Assert.Null(Ticked(1).PlaceOf(1));
+        var json = System.Text.Json.JsonSerializer.Serialize(filter, Remote.WireMessage.Json);
+        var back = System.Text.Json.JsonSerializer.Deserialize<TrunkFilter>(json, Remote.WireMessage.Json)!;
+        Assert.Equal(-1, back.PlaceOf(1));
+        Assert.Equal(1, back.PlaceOf(2));
+    }
 }

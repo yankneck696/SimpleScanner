@@ -64,6 +64,8 @@ public sealed partial class Receiver
             // Within the span the filter moves, else the radio is retuned: as tuning by hand.
             TuneLocked(call.Hz);
             slot.DigitalVoice.Expect(call.Phase == 2 ? call.Phase2 : null);
+            // At the place the trunking radio gives its talkgroup's group.
+            slot.Sound.FixedPlace = call.Place;
         }
     }
 
@@ -73,6 +75,7 @@ public sealed partial class Receiver
         var slot = _slots[0];
         slot.ResetDigital();
         slot.DigitalVoice.Expect(null);
+        slot.Sound.FixedPlace = null;
         if (parkHz is double park && Math.Abs(park - _source.CenterHz) > 1)
         {
             _flushUntilRetuned = true;
@@ -99,6 +102,7 @@ public sealed partial class Receiver
         _following = false;
         _followCall = null;
         var slot = _slots[0];
+        slot.Sound.FixedPlace = null;
         OrdinaryLocked(slot);
         slot.ResetDigital();
         slot.Blocked = BandPlan.IsBlocked(slot.FrequencyHz, slot.Channel.BandwidthHz);

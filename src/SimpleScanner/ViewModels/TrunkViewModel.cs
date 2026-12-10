@@ -66,10 +66,28 @@ public sealed class TalkgroupRow(TrunkTalkgroup talkgroup, Action<TalkgroupRow> 
 /// A category's heading in the Trunk tab's talkgroup list, with a tick of its own for the talkgroups of it shown: ticked when
 /// all are, empty when none are, between when some are. Ticking or unticking it does that to all of them.
 /// </summary>
-public sealed class TalkgroupCategoryRow(string name, IReadOnlyList<TalkgroupRow> rows, Action<TalkgroupCategoryRow, bool> changed)
+public sealed class TalkgroupCategoryRow(string name, IReadOnlyList<TalkgroupRow> rows, Action<TalkgroupCategoryRow, bool> changed,
+    double place = 0, Action<TalkgroupCategoryRow, double>? placed = null)
     : ObservableObject
 {
     private bool? _listen = Of(rows);
+    private double _place = place;
+
+    /// <summary>Where its calls play: -1 the left speaker, 0 the centre, 1 the right.</summary>
+    public double Place => _place;
+    public string PlaceText => _place < 0 ? "L" : _place > 0 ? "R" : "C";
+    public string PlaceTip => $"Calls of {Name} play {(_place < 0 ? "on the left" : _place > 0 ? "on the right" : "in the centre")}. Press for "
+        + (_place == 0 ? "the left" : _place < 0 ? "the right" : "the centre") + ".";
+
+    /// <summary>Centre, then left, then right, then the centre again.</summary>
+    public CommunityToolkit.Mvvm.Input.RelayCommand NextPlaceCommand => new(() =>
+    {
+        _place = _place == 0 ? -1 : _place < 0 ? 1 : 0;
+        OnPropertyChanged(nameof(Place));
+        OnPropertyChanged(nameof(PlaceText));
+        OnPropertyChanged(nameof(PlaceTip));
+        placed?.Invoke(this, _place);
+    });
 
     /// <summary>The category, as RadioReference names it; "Other" for talkgroups without one.</summary>
     public string Name { get; } = name.Length > 0 ? name : "Other";
@@ -244,7 +262,34 @@ public sealed partial class TrunkViewModel : ObservableObject
         _wantSystem = settings.TrunkSystem;
         _wantSite = settings.TrunkSite;
         _listenUnknown = listenUnknown;
+        if (settings.TrunkPlaces is { } places)
+            foreach (var (k, v) in places)
+                if (double.IsFinite(v) && v != 0) _places[k] = Math.Clamp(v, -1, 1);
         Refresh();
+    }
+
+    // ---- where each group's calls play --------------------------------------------------------
+
+    private readonly Dictionary<string, double> _places = new(StringComparer.OrdinalIgnoreCase);
+
+    private static string GroupOf(string category) => category.Length > 0 ? category : "Other";
+
+    // A group's place changed on its heading: kept, and sent to trunk mode at once (a call in progress moves too).
+    private void PlaceCategory(TalkgroupCategoryRow category, double place)
+    {
+        if (place == 0) _places.Remove(category.Name);
+        else _places[category.Name] = place;
+        _dirty();
+        SendFilter();
+    }
+
+    /// <summary>Each talkgroup's place, by its group; those in the centre are left out.</summary>
+    internal static Dictionary<int, double>? PlacesFor(IEnumerable<TrunkTalkgroup> talkgroups, IReadOnlyDictionary<string, double> places)
+    {
+        Dictionary<int, double>? map = null;
+        foreach (var t in talkgroups)
+            if (places.TryGetValue(GroupOf(t.Category), out double p) && p != 0) (map ??= [])[t.Dec] = p;
+        return map;
     }
 
     /// <summary>Put what is kept between runs into this radio's settings.</summary>
@@ -253,6 +298,7 @@ public sealed partial class TrunkViewModel : ObservableObject
         s.TrunkSystem = SelectedSystem?.System.RrSid ?? _wantSystem;
         s.TrunkSite = SelectedSite?.Site.RrSiteId ?? (SelectedSystem is null ? _wantSite : null);
         s.Trunking = IsTrunking;
+        s.TrunkPlaces = _places.Count > 0 ? new Dictionary<string, double>(_places) : null;
     }
 
     // ---- the store ----------------------------------------------------------------------------
@@ -358,7 +404,7 @@ public sealed partial class TrunkViewModel : ObservableObject
         foreach (var g in ShownTalkgroups.GroupBy(r => r.Category).OrderBy(g => g.Key.Length == 0).ThenBy(g => g.Key, StringComparer.CurrentCultureIgnoreCase))
         {
             var rows = g.ToList();
-            lines.Add(new TalkgroupCategoryRow(g.Key, rows, TickCategory));
+            lines.Add(new TalkgroupCategoryRow(g.Key, rows, TickCategory, _places.GetValueOrDefault(GroupOf(g.Key)), PlaceCategory));
             lines.AddRange(rows);
         }
         TalkgroupLines = lines;
@@ -451,10 +497,11 @@ public sealed partial class TrunkViewModel : ObservableObject
     /// <summary>Which calls trunk mode follows on the site it runs on: the talkgroups ticked, those not, and the switch.</summary>
     private TrunkFilter FilterFor(long systemId)
     {
-        if (HeldTalkgroup is int held) return new TrunkFilter([held], [], ListenUnknown: false);
         var list = _store.Talkgroups(systemId);
+        var places = PlacesFor(list, _places);
+        if (HeldTalkgroup is int held) return new TrunkFilter([held], [], ListenUnknown: false, Places: places);
         return new TrunkFilter(list.Where(t => t.Listen).Select(t => t.Dec).ToArray(), list.Where(t => !t.Listen).Select(t => t.Dec).ToArray(),
-            ListenUnknown);
+            ListenUnknown, Places: places);
     }
 
     private void SendFilter()

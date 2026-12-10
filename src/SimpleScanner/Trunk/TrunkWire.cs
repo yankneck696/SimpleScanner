@@ -35,13 +35,20 @@ public sealed record TrunkGrant(int Talkgroup, int Source, double Hz, int Slot, 
 /// ticked), and those in neither (not in the database) when <see cref="ListenUnknown"/>. With <see cref="SkipEncrypted"/> an
 /// encrypted call is logged and never followed; without it, it is followed and shown, and stays silent.
 /// </summary>
-public sealed record TrunkFilter(int[] Listen, int[] Off, bool ListenUnknown = true, bool SkipEncrypted = true)
+public sealed record TrunkFilter(int[] Listen, int[] Off, bool ListenUnknown = true, bool SkipEncrypted = true,
+    Dictionary<int, double>? Places = null)
 {
     /// <summary>Every talkgroup.</summary>
     public static TrunkFilter All { get; } = new([], []);
 
     public bool Wants(int talkgroup) =>
         Array.IndexOf(Listen, talkgroup) >= 0 || (ListenUnknown && Array.IndexOf(Off, talkgroup) < 0);
+
+    /// <summary>
+    /// Where a call to this talkgroup plays, from the left speaker (-1) to the right (1), set by its group; null: as calls
+    /// always play (in the centre, or with several at once each in its seat).
+    /// </summary>
+    public double? PlaceOf(int talkgroup) => Places is { } p && p.TryGetValue(talkgroup, out double v) ? v : null;
 }
 
 /// <summary>What the trunk engine is doing.</summary>
@@ -132,7 +139,7 @@ public sealed record TrunkStatus(TrunkState State, long SystemKey, long SiteKey,
 /// <see cref="Version"/> grows with every call handed (and with a call that moves); <see cref="Phase2"/> is the slot and
 /// scrambling of a Phase 2 call, null for Phase 1.
 /// </summary>
-public sealed record TrunkHandoff(long Version, double Hz, int Phase, Digital.P25Phase2Params? Phase2, int Talkgroup);
+public sealed record TrunkHandoff(long Version, double Hz, int Phase, Digital.P25Phase2Params? Phase2, int Talkgroup, double? Place = null);
 
 /// <summary>What a partner radio hears of the call it was handed (<see cref="TrunkHandoff.Version"/>), for the trunk engine.</summary>
 public sealed record TrunkFollowing(long Version, TrunkVoice Voice);

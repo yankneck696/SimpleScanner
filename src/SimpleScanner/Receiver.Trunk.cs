@@ -262,6 +262,7 @@ public sealed partial class Receiver
     {
         EndFollowingLocked();
         if (_trunk is null) return;
+        foreach (var s in _slots) s.Sound.FixedPlace = null;
         _trunk.Stop();
         _trunk = null;
         _trunkAway = false;
@@ -394,6 +395,7 @@ public sealed partial class Receiver
         var slot = _slots[lane];
         slot.ResetDigital();
         slot.DigitalVoice.Expect(null);
+        slot.Sound.FixedPlace = null;
         if (lane > 0 || _trunk is { Lanes: > 1 }) ReleaseLocked(slot);
         else
         {
@@ -484,7 +486,8 @@ public sealed partial class Receiver
             }
             if (slot.State == SlotState.Listen) ReleaseLaneLocked(lane);
             _handLane = lane;
-            _handoff = new TrunkHandoff(++_handVersion, hz, call.Phase, call.Phase == 2 ? Phase2Params(trunk, call) : null, call.Talkgroup);
+            _handoff = new TrunkHandoff(++_handVersion, hz, call.Phase, call.Phase == 2 ? Phase2Params(trunk, call) : null, call.Talkgroup,
+                trunk.Filter.PlaceOf(call.Talkgroup));
             _partnerHeard = null;
             return;
         }
@@ -535,6 +538,8 @@ public sealed partial class Receiver
         // One lane plays in the centre; with several each has its seat (and the one alone glides to the centre).
         if (trunk.Lanes == 1) TakeCentreLocked(slot);
         else if (!slot.Sound.Holding || slot.Sound.Seat != lane) slot.Sound.Take(lane);
+        // Its group's place, if it has one: police to the left, fire to the right, say.
+        slot.Sound.FixedPlace = trunk.Filter.PlaceOf(call.Talkgroup);
     }
 
     // A Phase 2 call's slot and talkgroup, and the system's identity for its scrambling: as the control channel said it, else

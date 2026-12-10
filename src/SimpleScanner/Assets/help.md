@@ -243,6 +243,10 @@ One radio watches only so much at once: about 6.4 MHz for an RSP, 3 MHz for a Pl
 - **One call at a time** on the second radio. Another call outside the first radio's span meanwhile is logged as **busy**; the first radio never leaves the control channel for it. Calls inside the first radio's span are followed there as always, with **Multi** several at once.
 - A call handed to the second radio is not a hop: the count of retunes on the Trunk tab stays at nought.
 
+## Left, centre or right by group
+
+Each group heading in the talkgroup list (the talkgroups' categories: a sheriff's office, fire and EMS and so on) has a small button at its right: **C** (centre), **L** (left) or **R** (right). Press it to move from one to the next. A call to a talkgroup of that group then plays there, alone or with others, on the first radio or the second, until it ends; a change applies to a call in progress too. Police on the left and fire on the right, say, tell them apart without looking. The places are kept for each radio. A radio's **Pan** is applied on top.
+
 ## The Trunk tab
 
 - **The status line**: what trunk mode is doing (looking for the control channel, on it, following a call, waiting for a reply), then the control frequency, what the site says of itself (NAC, WACN and system in hex, RFSS and site), and the control channel's messages a second. Its tip lists the neighbouring sites the control channel names. **Not the site chosen** appears when the control channel heard is another site's or system's.
