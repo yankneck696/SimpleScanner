@@ -78,6 +78,7 @@ internal sealed record ReceiverStatus
     public string? AudioDevice { get; init; }
     public double Volume { get; init; }
     public bool SpeakerMuted { get; init; }
+    public Dsp.AudioShaping? Shaping { get; init; }
     public double Pan { get; init; }
     public double ScanHangSeconds { get; init; }
     public double ScanSkipSeconds { get; init; }

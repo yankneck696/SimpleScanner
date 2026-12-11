@@ -414,6 +414,12 @@ public sealed class RemoteReceiver : IReceiver
         set => Set(nameof(AudioDevice), value, s => s with { AudioDevice = value });
     }
 
+    public Dsp.AudioShaping Shaping
+    {
+        get => Status.Shaping ?? Dsp.AudioShaping.Off;
+        set => Set(nameof(Shaping), value, s => s with { Shaping = value });
+    }
+
     public bool SpeakerMuted
     {
         get => Status.SpeakerMuted;

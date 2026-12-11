@@ -50,6 +50,8 @@ public interface IReceiver : IDisposable
     double Volume { get; set; }
     /// <summary>This computer's speakers are silent; the sound still goes to the stream and to TCI.</summary>
     bool SpeakerMuted { get => false; set { } }
+    /// <summary>The leveller and tone control applied to each call.</summary>
+    Dsp.AudioShaping Shaping { get => Dsp.AudioShaping.Off; set { } }
     /// <summary>Where this receiver's sound sits between the left speaker (-1) and the right (1); 0 is the middle.</summary>
     double Pan { get; set; }
 

@@ -71,6 +71,9 @@ internal sealed class MonitorSlot : IDisposable
     // samples the mixer keeps from one block to the next.
     public SlotSound Sound { get; } = new();
 
+    /// <summary>Its sound made even and clear: the radio's leveller and tone control (see <see cref="Receiver.Shaping"/>).</summary>
+    public Dsp.AudioShaper Shaper { get; } = new();
+
     // Its part of a scan.
     public SlotState State { get; set; }
     public int ScanIndex { get; set; } = -1;

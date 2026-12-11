@@ -358,6 +358,15 @@ SimpleScanner can play its sound on a phone or tablet on your home network, in t
 - The sound reaches the phone about a quarter of a second after the speakers. Another port than 8765 can be set as `StreamPort` in settings.json.
 - **Mute** silences only this computer's speakers: the phone still hears the radio.
 
+# Easier listening
+
+On the **Radio** tab, the **Easier listening** card makes calls easier to follow. It is set for each radio.
+
+- **Leveller**: brings every call to about the same loudness, so a quiet handheld is as easy to hear as the dispatcher and analogue and digital talkgroups sound alike. **Light** evens out a little, **Medium** most of the difference, **Strong** nearly all of it. It turns a loud call down at once and lifts a quiet one over a second or so. It does not lift the noise between calls or while the squelch is shut. Set the volume once with it on.
+- **Tone**: **Flat** is as received. **Voice clarity** takes away boom and lifts the part of speech that makes words clear. **Less hiss** softens the top, for weak analogue signals.
+- **Low**, **Mid** and **High** set the tone yourself, 12 dB up or down: low is boom and hum (below about 250 Hz), mid is speech (around 2 kHz), high is hiss (above about 3.5 kHz). Moving one makes the tone **Custom**.
+- Each call is shaped on its own before the radios are mixed and the volume applied, so a loud call on one radio does not turn down another. The phone stream and TCI programs get the shaped sound too.
+
 # TCI
 
 TCI (Transceiver Control Interface, by Expert Electronics) lets other radio programs work with SimpleScanner over the network: loggers, band maps, remote listening programs and SDR tools.

@@ -28,6 +28,12 @@ public sealed class RadioSettings
     public double Volume { get; set; } = 0.5;
     /// <summary>Where this radio's sound sits between the left (-1) and the right (1) speaker.</summary>
     public double Pan { get; set; }
+    /// <summary>The leveller: Off, Light, Medium or Strong.</summary>
+    public string Leveller { get; set; } = "Off";
+    /// <summary>The tone control, in dB: low (boom), mid (speech), high (hiss).</summary>
+    public double EqLowDb { get; set; }
+    public double EqMidDb { get; set; }
+    public double EqHighDb { get; set; }
     public double FrequencyHz { get; set; } = 162_400_000;
     public bool AutoMode { get; set; } = true;
     public Mode Mode { get; set; } = Mode.Nfm;

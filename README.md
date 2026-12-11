@@ -152,6 +152,12 @@ to a ticked talkgroup, and comes back after it.
   as in Multi Monitor. A conversation keeps its row through the Multi hang time; a call outside
   the 6.4 MHz is followed only when no other is held.
 
+### Easier listening
+
+Per radio, on the Radio tab: a leveller (off, light, medium, strong) that brings each call to about the same
+loudness without lifting noise, and a low/mid/high tone control with presets (Flat, Voice clarity, Less hiss). Each
+call is shaped before mixing, so the speakers, the phone stream and TCI all get it.
+
 ### TCI
 
 A TCI server (protocol 1.5) for loggers, band maps and remote listening programs, off until switched on in

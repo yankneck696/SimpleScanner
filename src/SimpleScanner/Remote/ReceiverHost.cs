@@ -207,6 +207,7 @@ internal sealed class ReceiverHost
             AudioDevice = rx.AudioDevice,
             Volume = rx.Volume,
             SpeakerMuted = rx.SpeakerMuted,
+            Shaping = rx.Shaping,
             Pan = rx.Pan,
             ScanHangSeconds = rx.ScanHangSeconds,
             ScanSkipSeconds = rx.ScanSkipSeconds,

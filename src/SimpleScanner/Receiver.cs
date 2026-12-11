@@ -262,6 +262,14 @@ public sealed partial class Receiver : IReceiver
     }
 
     private volatile bool _speakerMuted;
+    private volatile Dsp.AudioShaping _shaping = Dsp.AudioShaping.Off;
+
+    /// <summary>Each call's leveller and tone control: what reaches the speakers, the stream and TCI.</summary>
+    public Dsp.AudioShaping Shaping
+    {
+        get => _shaping;
+        set => _shaping = (value ?? Dsp.AudioShaping.Off).Checked();
+    }
     private float[] _quiet = [];
 
     /// <summary>This computer's speakers are silent; <see cref="AudioOutput"/> (the stream, TCI) still has the sound.</summary>
@@ -1650,6 +1658,7 @@ public sealed partial class Receiver : IReceiver
             // Let go while it could be heard: its sound (decoded speech, if that is what it was) goes on under
             // a shut squelch for the few milliseconds the fade takes.
             if (count > 0) slot.DigitalVoice.Process(true, false, slot.Channel.Mode, slot.Left, slot.Right, count);
+            slot.Shaper.Process(slot.Left.AsSpan(0, count), slot.Right.AsSpan(0, count), false, _shaping);
             slot.Sound.Give(slot.Left.AsSpan(0, count), slot.Right.AsSpan(0, count), false);
             return true;
         }
@@ -1671,6 +1680,7 @@ public sealed partial class Receiver : IReceiver
         if (count > 0)
             slot.DigitalVoice.Process(open || slot.State == SlotState.Leaving, _scan != ScanState.Off && slot.State is SlotState.Look or SlotState.Settle,
                 slot.Channel.Mode, slot.Left, slot.Right, count);
+        slot.Shaper.Process(slot.Left.AsSpan(0, count), slot.Right.AsSpan(0, count), heard, _shaping);
         slot.Sound.Give(slot.Left.AsSpan(0, count), slot.Right.AsSpan(0, count), heard);
         return true;
     }
