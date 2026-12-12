@@ -23,6 +23,41 @@ public class DeckTests
         foreach (string f in files) File.Delete(f);
     }
 
+    // Stream left on from the last run: the window starts it before anything else is shown, and must not fall over.
+    [Fact]
+    public async Task AWindowStartsWithTheStreamOnAndThePhoneSeesItsRadio()
+    {
+        var (path, db) = Files();
+        var hubBefore = SimpleScanner.Remote.AudioStreamHub.Current;
+        using var hub = new SimpleScanner.Remote.AudioStreamHub();
+        SimpleScanner.Remote.AudioStreamHub.Current = hub;
+        try
+        {
+            var free = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+            free.Start();
+            int port = ((System.Net.IPEndPoint)free.LocalEndpoint).Port;
+            free.Stop();
+            var settings = Settings.Load(path);
+            settings.StreamOn = true;
+            settings.StreamPort = port;
+            using var rx = Rx("A");
+            var main = new MainViewModel(settings, [rx], new MemoryStore(db));
+            try
+            {
+                Assert.True(main.StreamOn, main.StreamText);
+                using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+                string json = await http.GetStringAsync($"http://127.0.0.1:{port}/status");
+                Assert.Contains("\"radios\":[{", json);
+            }
+            finally { main.StreamOn = false; }
+        }
+        finally
+        {
+            SimpleScanner.Remote.AudioStreamHub.Current = hubBefore;
+            Remove(path, db);
+        }
+    }
+
     [Fact]
     public void GroupsHaveTheirCountsTheDeckSaysWhatIsScannedAndTheFilterNarrowsTheLists()
     {

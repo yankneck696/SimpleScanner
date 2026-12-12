@@ -293,7 +293,6 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel(Settings settings, IReadOnlyList<IReceiver> receivers, MemoryStore memories, Trunk.TrunkStore? trunks = null)
     {
         _settings = settings;
-        if (settings.StreamOn) SetStream(true);
         _memories = memories;
         _trunks = trunks ?? new Trunk.TrunkStore(memories.FilePath);
         var radios = new List<RadioViewModel>();
@@ -310,6 +309,8 @@ public sealed partial class MainViewModel : ObservableObject
             radios.Add(radio);
         }
         RadioList = radios;
+        // After RadioList: both servers read the radios as they start.
+        if (settings.StreamOn) SetStream(true);
         if (settings.TciOn) SetTci(true);
         _radio = radios[0];
         _radio.IsSelected = true;
@@ -458,6 +459,7 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void ShareStreamRadios()
     {
+        if (RadioList is null) return;      // not yet made: nothing to show
         _streamRadios = [.. RadioList.Select(r => new Remote.StreamRadio(r.Name, r.IsOn, r.FrequencyHz, r.ModeText, r.BandName,
             r.DetailText, r.InfoText, r.DigitalText, r.Level, r.SquelchOpen, r.IsEncrypted,
             r.IsTrunking ? "Trunking" : r.IsSearching ? "Searching" : r.IsScanning ? "Scanning" : "Holding", r.Status))];
