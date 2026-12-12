@@ -228,9 +228,12 @@ public class RadioViewModelTests
             Assert.True(vm.Dirty);
             Assert.Equal(-70, rx.SquelchDb);
             Assert.Equal(5, source.GainStep);
+            // Mute silences only this computer's speakers: the volume (heard by the phone and TCI) stays.
             vm.ToggleMuteCommand.Execute(null);
-            Assert.Equal(0, rx.Volume);
+            Assert.True(vm.IsMuted);
+            Assert.Equal(0.6, rx.Volume, 6);
             vm.ToggleMuteCommand.Execute(null);
+            Assert.False(vm.IsMuted);
             Assert.Equal(0.6, rx.Volume, 6);
 
             // The pan goes to the receiver; a touch either side of the middle is the middle.

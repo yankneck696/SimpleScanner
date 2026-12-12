@@ -112,24 +112,32 @@ public class CompactStreamTests
                 await Task.Delay(20);
             }
         });
+        Assert.True(SpinWait.SpinUntil(() => hub.Radios == 1, 5000), "the helper did not connect");
         using var response = await http.GetAsync($"http://127.0.0.1:{server.Port}/audio?q=saver", HttpCompletionOption.ResponseHeadersRead);
         Assert.Equal("12000", response.Headers.GetValues("X-Sample-Rate").Single());
         Assert.Equal("ima-adpcm", response.Headers.GetValues("X-Format").Single());
         await using var body = await response.Content.ReadAsStreamAsync();
+        // Half a second of sound (whole packets), or give up after ten seconds on a busy machine.
         var got = new MemoryStream();
         var buffer = new byte[8192];
-        using var time = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        using var time = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var samples = new List<short>();
         try
         {
             int n;
-            while ((n = await body.ReadAsync(buffer, time.Token)) > 0) got.Write(buffer, 0, n);
+            while (samples.Count < 6000 && (n = await body.ReadAsync(buffer, time.Token)) > 0)
+            {
+                got.Write(buffer, 0, n);
+                try { samples = CompactEncoder.Decode(got.ToArray()).Samples; }
+                catch (IndexOutOfRangeException) { }        // a packet still arriving
+                catch (ArgumentOutOfRangeException) { }
+            }
         }
         catch (OperationCanceledException) { }
         stop.Cancel();
         await feed;
-        var (samples, _) = CompactEncoder.Decode(got.ToArray());
-        Assert.True(samples.Count > 6000, $"only {samples.Count} samples in 2 s");
-        // About 48 kbit/s while sounding: well under a tenth of the full stream's 768.
-        Assert.True(got.Length < 2 * 768_000 / 8 / 10, $"{got.Length} bytes in 2 s");
+        Assert.True(samples.Count >= 6000, $"only {samples.Count} samples in 10 s");
+        // 4 bits a sample and small headers: an eighth of the full stream's 16-bit stereo at twice the rate.
+        Assert.True(got.Length < samples.Count * 0.6 + 64, $"{got.Length} bytes for {samples.Count} samples");
     }
 }
