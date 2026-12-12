@@ -1,0 +1,16 @@
+// SimpleScanner Remote: the Android app that shows SimpleScanner's radios and plays its small stream.
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = "SimpleScannerRemote"
+include ":app"

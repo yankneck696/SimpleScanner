@@ -358,6 +358,22 @@ SimpleScanner can play its sound on a phone or tablet on your home network, in t
 - The sound reaches the phone about a quarter of a second after the speakers. Another port than 8765 can be set as `StreamPort` in settings.json.
 - **Mute** silences only this computer's speakers: the phone still hears the radio.
 
+## On mobile data
+
+The page's **Quality** sets how much data the sound uses. The phone remembers the choice.
+
+- **Data saver** (the default): one channel, clear for speech, about 48 kbit/s while something is heard. That is about 22 MB for each hour of talk.
+- **Smallest**: about 32 kbit/s, or 15 MB an hour of talk.
+- **Full**: stereo, as before, about 770 kbit/s (350 MB an hour). Use it on Wi-Fi.
+
+Data saver and Smallest send almost nothing while the squelch is shut, so an hour of an ordinary scanner uses far less than the figures above. The page shows the data used since it was opened. Above the Play button, the page shows each radio's display: frequency, channel, whose it is, the talkgroup and radio ID, and the signal level.
+
+Away from home, the phone must be able to reach this computer. The safe way is a VPN such as Tailscale on both. Then open the computer's Tailscale address with :8765. Do not forward the port on your router: the stream has no password.
+
+## The Android app
+
+**SimpleScanner Remote** shows the same displays and plays the Data saver or Smallest stream, and keeps playing with the screen off. Type the address shown under **Stream** (for example 192.168.1.20:8765) and press **Play**. The APK is built by the repository's Android workflow; install it on the phone with "Install unknown apps" allowed for the browser or file manager that opens it.
+
 # Easier listening
 
 On the **Radio** tab, the **Easier listening** card makes calls easier to follow. It is set for each radio.

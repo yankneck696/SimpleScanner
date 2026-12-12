@@ -440,7 +440,8 @@ public sealed partial class MainViewModel : ObservableObject
         int port = _settings.StreamPort is > 0 and < 65536 ? _settings.StreamPort : Remote.StreamServer.DefaultPort;
         try
         {
-            _stream = new Remote.StreamServer(hub, port);
+            ShareStreamRadios();
+            _stream = new Remote.StreamServer(hub, port, () => _streamRadios);
             var addresses = _stream.Addresses;
             StreamText = addresses.Count == 0
                 ? $"On, at port {_stream.Port}, but this computer is on no network."
@@ -450,6 +451,16 @@ public sealed partial class MainViewModel : ObservableObject
         {
             StreamText = $"Port {port} is in use by another program ({e.Message}). Set another as StreamPort in settings.json.";
         }
+    }
+
+    // What each radio's display shows, for the page's /status (and the Android app): read from the UI thread each tick.
+    private volatile Remote.StreamRadio[] _streamRadios = [];
+
+    private void ShareStreamRadios()
+    {
+        _streamRadios = [.. RadioList.Select(r => new Remote.StreamRadio(r.Name, r.IsOn, r.FrequencyHz, r.ModeText, r.BandName,
+            r.DetailText, r.InfoText, r.DigitalText, r.Level, r.SquelchOpen, r.IsEncrypted,
+            r.IsTrunking ? "Trunking" : r.IsSearching ? "Searching" : r.IsScanning ? "Scanning" : "Holding", r.Status))];
     }
 
     // ---- TCI ---------------------------------------------------------------------------------------
@@ -1478,6 +1489,7 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var r in RadioList) r.Tick();
         StepPartners();
         if (_tci is not null) ShareTciRadios();
+        if (_stream is not null) ShareStreamRadios();
         if (++_ticks % 100 == 0 && (_dirty || RadioList.Any(r => r.Dirty))) Save();
     }
 

@@ -10,3 +10,9 @@ native/audio/out/
 native/digital/out/
 native/ambe/out/
 radioreference.key
+
+# Android
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties

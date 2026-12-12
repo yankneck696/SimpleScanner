@@ -926,7 +926,7 @@
                 <TextBlock Text="{Binding StreamText}" TextWrapping="Wrap" FontWeight="SemiBold"
                            IsVisible="{Binding StreamText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 <TextBlock Classes="label" TextWrapping="Wrap" FontSize="11"
-                           Text="No password: anyone on your home network with the address can listen while this is on. The first time, Windows asks whether to let SimpleScanner through its firewall: allow it on private networks." />
+                           Text="No password: anyone on your home network with the address can listen while this is on. The first time, Windows asks whether to let SimpleScanner through its firewall: allow it on private networks. On mobile data, choose Data saver on the page (about 48 kbit/s while something is heard, next to nothing while it is quiet), or use the Android app. Away from home, use a VPN such as Tailscale rather than opening the port." />
               </StackPanel>
             </Border>
             <Border Classes="card" VerticalAlignment="Top">

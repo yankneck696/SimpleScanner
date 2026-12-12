@@ -166,6 +166,15 @@ set, its signal level read, and its own sound taken at 8 to 48 kHz. Receive only
 unless "other computers" is ticked. Mute now silences only this computer's speakers: the phone stream and TCI keep
 the sound.
 
+### Listening on mobile data, and the Android app
+
+The phone stream has a Data saver: one channel of 4-bit ADPCM at 12 kHz (about 48 kbit/s while something is heard,
+or 32 kbit/s at 8 kHz with Smallest), with only a keep-alive while the squelch is shut. That is 95 to 97% less than
+the full stream, and much less again on a quiet scanner. Above the Play button, the page shows each radio's
+display, read from `/status`. SimpleScanner Remote, the Android app in `android/`, shows the same displays and plays the
+small stream with the screen off. The Android workflow builds its APK. Away from home, reach the computer
+through a VPN such as Tailscale: the stream has no password.
+
 ### Several radios
 
 With more than one RSP plugged in, the scanner can run them together. On the Radio tab, choose a

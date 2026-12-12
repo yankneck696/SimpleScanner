@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A plain scanner: a box with a display and an antenna. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#9FFFC0" android:pathData="M64,22 L66,22 L66,40 L64,40 Z" />
+    <path android:fillColor="#E8E8E8" android:pathData="M34,40 L74,40 Q78,40 78,44 L78,82 Q78,86 74,86 L34,86 Q30,86 30,82 L30,44 Q30,40 34,40 Z" />
+    <path android:fillColor="#0D1A12" android:pathData="M36,46 L72,46 L72,60 L36,60 Z" />
+    <path android:fillColor="#9FFFC0" android:pathData="M40,51 L60,51 L60,55 L40,55 Z" />
+    <path android:fillColor="#2F7D4F" android:pathData="M38,66 L50,66 L50,72 L38,72 Z M58,66 L70,66 L70,72 L58,72 Z M38,76 L50,76 L50,80 L38,80 Z M58,76 L70,76 L70,80 L58,80 Z" />
+</vector>
