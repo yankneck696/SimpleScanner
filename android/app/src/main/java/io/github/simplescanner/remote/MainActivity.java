@@ -49,7 +49,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService net = Executors.newSingleThreadExecutor();
     private SharedPreferences prefs;
     private EditText address, password;
-    private TextView state, used, statusLine;
+    private TextView state, used, statusLine, problem;
     private LinearLayout radios;
     private boolean visible, fetching;
     private double statusMegabytes;
@@ -74,6 +74,15 @@ public final class MainActivity extends Activity {
         page.addView(state);
         used = text("", 13, DIM);
         page.addView(used);
+        // What went wrong last: the player's error, or why the app stopped by itself. Tap to clear.
+        problem = text("", 12, RED);
+        problem.setPadding(0, dp(6), 0, 0);
+        problem.setOnClickListener(v -> {
+            prefs.edit().remove(App.LAST_CRASH).apply();
+            PlayerService.lastError = null;
+            problem.setText("");
+        });
+        page.addView(problem);
 
         radios = new LinearLayout(this);
         radios.setOrientation(LinearLayout.VERTICAL);
@@ -109,6 +118,7 @@ public final class MainActivity extends Activity {
         setContentView(scroll);
 
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
+        showPlayer();
     }
 
     @Override
@@ -144,6 +154,9 @@ public final class MainActivity extends Activity {
         state.setText(PlayerService.playingUrl == null ? "Stopped" : PlayerService.state);
         double mb = PlayerService.megabytesNow() + statusMegabytes;
         used.setText(mb < 0.01 ? "" : String.format(Locale.US, "Data used: about %.1f MB", mb));
+        String crash = prefs.getString(App.LAST_CRASH, null), error = PlayerService.lastError;
+        problem.setText(crash != null ? "The app stopped last time (tap to clear):\n" + crash
+            : error != null ? "Player: " + error + " (tap to clear)" : "");
     }
 
     private void fetchStatus() {
