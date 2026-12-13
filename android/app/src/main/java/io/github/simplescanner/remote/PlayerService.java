@@ -18,7 +18,6 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
 
-import androidx.annotation.NonNull;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
@@ -142,7 +141,7 @@ public final class PlayerService extends Service {
             }
 
             @Override
-            public void onPlayerError(@NonNull PlaybackException error) {
+            public void onPlayerError(PlaybackException error) {
                 if (p != player) return;
                 Throwable cause = error.getCause();
                 lastError = error.getErrorCodeName() + (cause != null ? ": " + cause.getMessage() : "");
