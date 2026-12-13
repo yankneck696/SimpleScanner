@@ -269,7 +269,6 @@ public sealed partial class RadioViewModel : ObservableObject
         FmNotch = settings.FmNotch;
         Ppm = (decimal)Math.Clamp(double.IsFinite(settings.Ppm) ? settings.Ppm : 0, -MaxPpm, MaxPpm);
         GainStep = settings.GainStep;
-        LoadShaping(settings);
         AutoMode = settings.AutoMode;
         Mode = settings.Mode;
         FrequencyHz = Math.Clamp(settings.FrequencyHz, MinHz, MaxHz);
