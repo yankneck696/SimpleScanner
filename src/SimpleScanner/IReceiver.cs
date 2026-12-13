@@ -3,6 +3,7 @@
 
 using SimpleScanner.Digital;
 using SimpleScanner.Dsp;
+using SimpleScanner.Hunter;
 using SimpleScanner.Radio;
 using SimpleScanner.Trunk;
 
@@ -48,12 +49,16 @@ public interface IReceiver : IDisposable
 
     string? AudioDevice { get; set; }
     double Volume { get; set; }
-    /// <summary>This computer's speakers are silent; the sound still goes to the stream and to TCI.</summary>
+    /// <summary>This computer's speakers are silent; the sound still goes to TCI (the stream is taken before the volume).</summary>
     bool SpeakerMuted { get => false; set { } }
-    /// <summary>The leveller and tone control applied to each call.</summary>
-    Dsp.AudioShaping Shaping { get => Dsp.AudioShaping.Off; set { } }
     /// <summary>Where this receiver's sound sits between the left speaker (-1) and the right (1); 0 is the middle.</summary>
     double Pan { get; set; }
+    /// <summary>The EQ and compressor on this receiver's sound, before the volume.</summary>
+    bool ShapingOn { get; set; }
+    /// <summary>What the EQ and compressor do: the same for every receiver, set on each.</summary>
+    SoundShaping Shaping { get; set; }
+    /// <summary>The compressor's gain reduction now (dB, 0 or more), for a meter: its peaks, falling away slowly.</summary>
+    double ShapingReductionDb { get; }
 
     double ScanHangSeconds { get; set; }
     double ScanSkipSeconds { get; set; }
@@ -110,6 +115,31 @@ public interface IReceiver : IDisposable
     void StopFollowingTrunk() { }
     /// <summary>As a partner radio: what it hears of the call handed to it; null when not a partner.</summary>
     TrunkFollowing? Following => null;
+
+    /// <summary>
+    /// Signal Hunter: a scan reports every channel it stops on, when the stop is over (<see cref="TakeHits"/>), and
+    /// decodes CTCSS and DCS meanwhile whether or not TSQL is on.
+    /// </summary>
+    bool LogHits { get; set; }
+    /// <summary>
+    /// Signal Hunter's hunt: the next scan only finds and moves on, silent, one channel at a time, staying on a signal only
+    /// until it is clear what it is. Set it before <see cref="StartScan"/>.
+    /// </summary>
+    bool Hunting { get; set; }
+    /// <summary>The hits reported since the last call, oldest first.</summary>
+    IReadOnlyList<SignalHit> TakeHits();
+
+    /// <summary>
+    /// The radio's stream for listening from elsewhere: its sound after the EQ and compressor and before the volume, mono,
+    /// as MP3 at each of these bitrates in kbit/s (each one of <see cref="Streaming.Mp3Encoder.Bitrates"/>): one encoder for
+    /// each. Empty is off. It runs whether or not the radio does, silent while it gives nothing.
+    /// </summary>
+    int[] StreamRates { get; set; }
+    /// <summary>
+    /// The stream's MP3 at this bitrate since <paramref name="position"/> (-1 for a new reader: from now), or null; the
+    /// position moves on. Any number of readers, each with its own position. May be called on any thread.
+    /// </summary>
+    byte[]? ReadStream(int kbps, ref long position);
 
     /// <summary>Blocks of samples thrown away because the processing had fallen behind (since the start).</summary>
     long DroppedBlocks { get; }

@@ -79,6 +79,8 @@ public sealed partial class RadioViewModel : ObservableObject
     [ObservableProperty] private double _volume;
     /// <summary>The speaker is silenced; the volume setting is left as it is. Not kept between runs.</summary>
     [ObservableProperty] private bool _isMuted;
+    /// <summary>The EQ and compressor (set on the Sound tab, the same for every radio) on this radio's sound.</summary>
+    [ObservableProperty] private bool _shapingOn;
     /// <summary>Where this radio's sound sits between the left speaker (-1) and the right (1).</summary>
     [ObservableProperty] private double _pan;
     [ObservableProperty] private double _squelchDb;
@@ -138,17 +140,23 @@ public sealed partial class RadioViewModel : ObservableObject
     /// <summary>Multi Monitor: the line above the four rows, how many are held and the band ("MULTI · 2 of 4 · Airband").</summary>
     [ObservableProperty] private string _slotsHeader = "";
     [ObservableProperty] private bool _isSearching;
+    /// <summary>The Signal Hunter's hunt: a silent scan that logs what it finds and moves on (a kind of search).</summary>
+    [ObservableProperty] private bool _isHunting;
+    // A hunt's stops so far, and the last of them in words, for the display.
+    private int _huntStops;
+    private string _lastHunt = "";
     /// <summary>This is the radio the controls work: its strip is marked among the others.</summary>
     [ObservableProperty] private bool _isSelected;
     /// <summary>What the radio is called where several are shown: its model, once that is known.</summary>
     [ObservableProperty] private string _name = "Radio";
     public string SearchText => IsSearching ? "Stop search" : "Search";
+    public string HuntText => IsHunting ? "Stop hunt" : "Hunt";
     public string ScanText => IsScanning ? "Stop" : "Scan";
 
     /// <summary>Multi Monitor: the four rows, one for each seat in seat order (33% left, 33% right, hard left, hard right); the same four objects for the life of the radio.</summary>
     public IReadOnlyList<SlotViewModel> Slots { get; }
     /// <summary>The display shows the four rows in place of the big frequency: the mode is on and this radio is on and scanning, searching or trunking.</summary>
-    public bool ShowSlots => MultiMonitor && (IsScanning || IsTrunking) && IsOn;
+    public bool ShowSlots => MultiMonitor && (IsScanning || IsTrunking) && IsOn && !IsHunting;
     /// <summary>The main Avoid has something to do: a scan is stopped on a channel, and not in Multi Monitor, where avoiding is done from a row.</summary>
     public bool CanAvoidChannel => IsScanning && !MultiMonitor;
     /// <summary>Skip has something to leave: a scan's channel, or in trunk mode the call being followed.</summary>
@@ -250,6 +258,7 @@ public sealed partial class RadioViewModel : ObservableObject
         _selectedAntenna = _antennas.Contains(settings.Antenna) || _antennas.Count == 0 ? settings.Antenna : _antennas[0];
         _selectedStep = Steps.FirstOrDefault(s => Math.Abs(s.Value - settings.StepHz) < 0.5) ?? Steps[0];
         Volume = settings.Volume * 100;
+        ShapingOn = settings.ShapingOn;
         SquelchDb = settings.SquelchOn ? Math.Max(settings.SquelchDb, SquelchOffDb) : SquelchOffDb;
         SquelchOn = SquelchDb > SquelchOffDb;
         AutoSquelch = settings.AutoSquelch;
@@ -274,6 +283,7 @@ public sealed partial class RadioViewModel : ObservableObject
         _rx.Source.GainStep = (int)GainStep;
         _rx.Volume = Volume / 100;
         _rx.Pan = Pan;
+        _rx.ShapingOn = ShapingOn;
         _rx.SquelchDb = SquelchDb;
         _rx.SquelchEnabled = SquelchOn;
         _rx.AutoSquelch = AutoSquelch;
@@ -301,7 +311,7 @@ public sealed partial class RadioViewModel : ObservableObject
         s.StepHz = SelectedStep.Value;
         s.Volume = Volume / 100;
         s.Pan = Pan;
-        WriteShaping(s);
+        s.ShapingOn = ShapingOn;
         s.SquelchDb = SquelchDb;
         s.SquelchOn = SquelchOn;
         s.AutoSquelch = AutoSquelch;
@@ -439,6 +449,7 @@ public sealed partial class RadioViewModel : ObservableObject
     {
         _labelHeard = IsOn ? _rx.Heard : null;
         var label = LabelAt(FrequencyHz, _labelHeard);
+        _labelAgency = label.Agency;
         BandName = label.Title ?? "";
         DetailText = label.Detail;
         InfoText = label.Info;
@@ -462,6 +473,38 @@ public sealed partial class RadioViewModel : ObservableObject
         var band = BandPlan.Find(hz);
         return label with { Title = band.Name.Length > 0 ? band.Name : "—" };
     }
+
+    private string _labelAgency = "";
+
+    /// <summary>
+    /// What the radio's stream says it is receiving: "channel name · agency · frequency" (the band's name where nothing is
+    /// stored), "talkgroup name · system" in trunk mode, or what a scan is doing between channels. Empty while off.
+    /// </summary>
+    public string StreamTitle
+    {
+        get
+        {
+            if (!IsOn) return "";
+            if (IsTrunking) return Trunk.StreamTitle;
+            if (IsHunting) return "Hunting";
+            if (IsScanning && _rx.ScanChannel is null) return _searching ? "Searching" : "Scanning";
+            string mhz = (FrequencyHz / 1e6).ToString("0.0000##", CultureInfo.InvariantCulture) + " MHz";
+            return string.Join(" · ", new[] { BandName, _labelAgency, mhz }.Where(t => t.Length > 0 && t != "—"));
+        }
+    }
+
+    /// <summary>This radio's stream bitrates (kbit/s); empty is off. See <see cref="IReceiver.StreamRates"/>.</summary>
+    public int[] StreamRates
+    {
+        get => _rx.StreamRates;
+        set => _rx.StreamRates = value;
+    }
+
+    /// <summary>The stream's MP3 at a bitrate since a reader's position. May be called on any thread.</summary>
+    public byte[]? ReadStream(int kbps, ref long position) => _rx.ReadStream(kbps, ref position);
+
+    /// <summary>The stream's sound is a call being heard: the squelch is open on a channel, or trunk mode follows a call. Never while hunting, which is silent.</summary>
+    public bool StreamOpen => IsOn && !IsHunting && (IsTrunking ? Trunk.Status?.Active is not null : SquelchOpen);
 
     /// <summary>The receive mode and channel width in words, as the display shows them ("NFM 12.5k").</summary>
     internal static string ModeLabel(Mode mode, double bandwidthHz)
@@ -514,12 +557,20 @@ public sealed partial class RadioViewModel : ObservableObject
         _relabel = true;
         _headerHeld = -1;      // the line above the rows says again whether it scans or searches
         _rx.ScanSkipSeconds = 10;
+        _rx.LogHits = false;
+        EndHuntSettings();
         _rx.StartScan(list);
         IsScanning = _rx.Scanning;
     }
 
-    /// <summary>Search these frequencies for anything active. A frequency skipped is left out for ten minutes.</summary>
-    public void StartSearch(IReadOnlyList<ScanChannel> list)
+    /// <summary>The Signal Hunter: a search that logs has let go a channel it stopped on. On the window's thread, from <see cref="Tick"/>.</summary>
+    public Action<RadioViewModel, Hunter.SignalHit>? HitHeard { get; set; }
+
+    /// <summary>
+    /// Search these frequencies for anything active. A frequency skipped is left out for ten minutes. With
+    /// <paramref name="logHits"/>, what it stops on goes to the Signal Hunter's log (<see cref="HitHeard"/>).
+    /// </summary>
+    public void StartSearch(IReadOnlyList<ScanChannel> list, bool logHits = false)
     {
         Status = "";
         EndTrunk();
@@ -528,9 +579,54 @@ public sealed partial class RadioViewModel : ObservableObject
         _relabel = true;
         _headerHeld = -1;      // the line above the rows says again whether it scans or searches
         _rx.ScanSkipSeconds = 600;
+        _rx.LogHits = logHits;
+        EndHuntSettings();
         _rx.StartScan(list);
         IsScanning = _rx.Scanning;
         IsSearching = IsScanning;
+    }
+
+    /// <summary>
+    /// Hunt these frequencies: silently, stopping on each signal only long enough to tell what it is, logging it
+    /// (<see cref="HitHeard"/>) and moving on. Multi Monitor is not used while it hunts.
+    /// </summary>
+    public void StartHunt(IReadOnlyList<ScanChannel> list)
+    {
+        if (!IsOn)
+        {
+            Status = "Start the radio first";
+            return;
+        }
+        Status = "";
+        EndTrunk();
+        EnsureSquelch();
+        _searching = true;
+        _relabel = true;
+        _headerHeld = -1;
+        _huntStops = 0;
+        _lastHunt = "";
+        _rx.ScanSkipSeconds = 600;
+        // Multi Monitor off before Hunting on: a hunt with several slots is not a state the receiver knows.
+        if (_rx.MultiMonitor) _rx.MultiMonitor = false;
+        _rx.LogHits = true;
+        _rx.Hunting = true;
+        _rx.StartScan(list);
+        IsScanning = _rx.Scanning;
+        IsSearching = false;
+        IsHunting = IsScanning;
+        if (!IsScanning)
+        {
+            // It did not start: nothing of the hunt stays behind.
+            _rx.LogHits = false;
+            EndHuntSettings();
+        }
+    }
+
+    // Not hunting: the receiver as the radio's own settings have it.
+    private void EndHuntSettings()
+    {
+        if (_rx.Hunting) _rx.Hunting = false;
+        if (_rx.MultiMonitor != MultiMonitor) _rx.MultiMonitor = MultiMonitor;
     }
 
     public void StopScan()
@@ -652,7 +748,7 @@ public sealed partial class RadioViewModel : ObservableObject
         OnPropertyChanged(nameof(MultiLit));
         if (!ShowSlots) ClearRows();
         if (_loading) return;
-        _rx.MultiMonitor = value;
+        if (!IsHunting) _rx.MultiMonitor = value;      // a hunt uses one slot; the setting is the radio's again after it
         Dirty = true;
     }
 
@@ -683,12 +779,24 @@ public sealed partial class RadioViewModel : ObservableObject
 
     partial void OnIsScanningChanged(bool value)
     {
-        if (!value) IsSearching = false;
+        if (!value)
+        {
+            IsSearching = false;
+            IsHunting = false;
+            if (_rx.LogHits) _rx.LogHits = false;
+            EndHuntSettings();
+        }
         if (!ShowSlots) ClearRows();
         OnPropertyChanged(nameof(ScanText));
     }
 
     partial void OnIsSearchingChanged(bool value) => OnPropertyChanged(nameof(SearchText));
+
+    partial void OnIsHuntingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(HuntText));
+        OnPropertyChanged(nameof(ShowSlots));
+    }
 
     private double StepHz => SelectedStep.Value > 0 ? SelectedStep.Value : BandPlan.Find(FrequencyHz).StepHz;
 
@@ -737,11 +845,26 @@ public sealed partial class RadioViewModel : ObservableObject
         Dirty = true;
     }
 
-    // Only this computer's speakers: the phone stream and TCI programs keep the sound (for listening from elsewhere).
+    // Only this computer's speakers: TCI programs keep the sound (the stream server takes it before the volume anyway).
     partial void OnIsMutedChanged(bool value) => _rx.SpeakerMuted = value;
 
     [RelayCommand]
     private void ToggleMute() => IsMuted = !IsMuted;
+
+    partial void OnShapingOnChanged(bool value)
+    {
+        _rx.ShapingOn = value;
+        Dirty = true;
+    }
+
+    [RelayCommand]
+    private void ToggleShaping() => ShapingOn = !ShapingOn;
+
+    /// <summary>What the EQ and compressor do, set on the Sound tab for every radio.</summary>
+    public void SetShaping(SoundShaping shaping) => _rx.Shaping = shaping;
+
+    /// <summary>The compressor's gain reduction on this radio now, dB.</summary>
+    public double ShapingReductionDb => _rx.ShapingReductionDb;
 
     /// <summary>The Multi button beside Scan: switch Multi Monitor on or off for this radio.</summary>
     [RelayCommand]
@@ -980,6 +1103,8 @@ public sealed partial class RadioViewModel : ObservableObject
     public void Tick()
     {
         Trunk.Tick();
+        // Taken whether or not the radio is on: switching it off ends the stop under way, and that is a hit too.
+        TakeHits();
         if (IsOn)
         {
             var src = _rx.Source;
@@ -996,9 +1121,23 @@ public sealed partial class RadioViewModel : ObservableObject
                     _passRate = Math.Max(0, passes - _lastPasses);
                     _lastPasses = passes;
                 }
-                if (_rx.ScanChannel is not null)
+                if (IsHunting)
                 {
-                    if (_rx.FrequencyHz != FrequencyHz || BandName.StartsWith("Scanning") || BandName.StartsWith("Searching")) ShowTuned();
+                    // A hunt is silent and quick: the frequency it looks at, and what it has done, not each channel's name.
+                    if (_rx.ScanChannel is not null && _rx.FrequencyHz != FrequencyHz)
+                    {
+                        _loading = true;
+                        FrequencyHz = _rx.FrequencyHz;
+                        _loading = false;
+                        ModeText = ModeLabel(_rx.Mode, _rx.BandwidthHz);
+                    }
+                    BandName = $"Hunting · {_passRate:F0} passes/s · {_huntStops} {(_huntStops == 1 ? "signal" : "signals")}";
+                    DetailText = _lastHunt;
+                    InfoText = "";
+                }
+                else if (_rx.ScanChannel is not null)
+                {
+                    if (_rx.FrequencyHz != FrequencyHz || BandName.StartsWith("Scanning") || BandName.StartsWith("Searching") || BandName.StartsWith("Hunting")) ShowTuned();
                 }
                 else
                 {
@@ -1121,5 +1260,29 @@ public sealed partial class RadioViewModel : ObservableObject
     }
 
     /// <summary>Stop the radio and let it go (a helper program is ended).</summary>
+    /// <summary>Pass on the hits the receiver has reported (see <see cref="HitHeard"/>).</summary>
+    public void TakeHits()
+    {
+        foreach (var hit in _rx.TakeHits())
+        {
+            if (IsHunting)
+            {
+                _huntStops++;
+                _lastHunt = $"Last: {(hit.FrequencyHz / 1e6).ToString("0.0000", CultureInfo.InvariantCulture)} MHz"
+                    + (hit.CodeText is { } code ? " · " + code : "") + (hit.Digital is { } d ? " · " + d : "")
+                    + (hit.Steady ? " · steady carrier" : "");
+            }
+            HitHeard?.Invoke(this, hit);
+        }
+    }
+
+    /// <summary>The app is closing: a search that logs ends its stop now, so that it is reported (a helper's within a status or two).</summary>
+    public bool EndHits()
+    {
+        if (!_rx.LogHits) return false;
+        _rx.LogHits = false;
+        return true;
+    }
+
     public void Dispose() => _rx.Dispose();
 }

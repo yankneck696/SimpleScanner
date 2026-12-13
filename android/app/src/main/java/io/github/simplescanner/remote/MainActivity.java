@@ -5,6 +5,7 @@ package io.github.simplescanner.remote;
 import android.app.Activity;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -17,50 +18,41 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.inputmethod.EditorInfo;
-import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
-import android.widget.Spinner;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
+import java.io.IOException;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * SimpleScanner on a phone: each radio's display (frequency, channel, who, talkgroup, level), read from /status once
- * a second, and Play for the small stream. The address is the one SimpleScanner's Settings tab shows under STREAM.
+ * SimpleScanner on a phone, through its stream server (Settings tab, Listen from another device): each radio's display
+ * from /status once a second, the calls heard lately, Listen for its MP3 stream, and Scan, Skip and Avoid.
  */
 public final class MainActivity extends Activity {
     private static final int BG = Color.parseColor("#15181D"), CARD = Color.parseColor("#0D1A12"),
         EDGE = Color.parseColor("#24352A"), OPEN = Color.parseColor("#3FAE6A"), LCD = Color.parseColor("#9FFFC0"),
         TEXT = Color.parseColor("#E8E8E8"), DIM = Color.parseColor("#A9C2B3"), AMBER = Color.parseColor("#FFD58A"),
-        RED = Color.parseColor("#FF8A8A");
-    private static final String[] QUALITIES = {"saver", "smallest"};
-    private static final String[] QUALITY_NAMES = {
-        "Data saver: about 22 MB an hour of talk", "Smallest: about 15 MB an hour of talk"};
+        RED = Color.parseColor("#FF8A8A"), GREEN_BUTTON = Color.parseColor("#2F7D4F"), RED_BUTTON = Color.parseColor("#8A3A3A"),
+        GREY_BUTTON = Color.parseColor("#3A3F47");
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService net = Executors.newSingleThreadExecutor();
     private SharedPreferences prefs;
-    private EditText address;
-    private Spinner quality;
-    private Button play;
+    private EditText address, password;
     private TextView state, used, statusLine;
     private LinearLayout radios;
     private boolean visible, fetching;
-    private long statusBytes;
+    private double statusMegabytes;
 
     @Override
     protected void onCreate(Bundle saved) {
@@ -77,55 +69,37 @@ public final class MainActivity extends Activity {
         title.setTypeface(Typeface.DEFAULT_BOLD);
         page.addView(title);
 
+        state = text("Stopped", 14, DIM);
+        state.setPadding(0, dp(4), 0, 0);
+        page.addView(state);
+        used = text("", 13, DIM);
+        page.addView(used);
+
         radios = new LinearLayout(this);
         radios.setOrientation(LinearLayout.VERTICAL);
         radios.setPadding(0, dp(12), 0, 0);
         page.addView(radios);
-        statusLine = text("Not connected yet.", 14, DIM);
+        statusLine = text("Type SimpleScanner's address below.", 14, DIM);
         page.addView(statusLine);
 
-        play = new Button(this);
-        play.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
-        play.setTextColor(Color.WHITE);
-        play.setAllCaps(false);
-        LinearLayout.LayoutParams playSize = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(64));
-        playSize.topMargin = dp(16);
-        page.addView(play, playSize);
-        play.setOnClickListener(v -> togglePlay());
-
-        state = text("Stopped", 14, DIM);
-        state.setGravity(Gravity.CENTER);
-        state.setPadding(0, dp(8), 0, 0);
-        page.addView(state);
-        used = text("", 13, DIM);
-        used.setGravity(Gravity.CENTER);
-        page.addView(used);
-
-        page.addView(label("Quality"));
-        quality = new Spinner(this);
-        ArrayAdapter<String> names = new ArrayAdapter<>(this, android.R.layout.simple_spinner_dropdown_item, QUALITY_NAMES);
-        quality.setAdapter(names);
-        quality.setSelection(Math.max(0, java.util.Arrays.asList(QUALITIES).indexOf(prefs.getString("quality", "saver"))));
-        page.addView(quality);
-
-        page.addView(label("SimpleScanner's address (Settings tab, STREAM)"));
-        address = new EditText(this);
-        address.setSingleLine(true);
-        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        address.setImeOptions(EditorInfo.IME_ACTION_DONE);
-        address.setTextColor(TEXT);
-        address.setHint("192.168.1.20:8765");
-        address.setHintTextColor(Color.GRAY);
-        address.setText(prefs.getString("address", ""));
-        address.setOnEditorActionListener((v, id, e) -> {
-            prefs.edit().putString("address", address.getText().toString().trim()).apply();
-            fetchStatus();
-            return false;
-        });
+        page.addView(label("Address (Settings tab, Listen from another device)"));
+        address = edit(prefs.getString("address", ""), "192.168.1.20:8090", InputType.TYPE_TEXT_VARIATION_URI);
         page.addView(address);
+        page.addView(label("Password (if the stream server has one)"));
+        password = edit(prefs.getString("password", ""), "", InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        page.addView(password);
+        Button save = button("Connect", GREY_BUTTON);
+        save.setOnClickListener(v -> {
+            prefs.edit().putString("address", address.getText().toString().trim())
+                .putString("password", password.getText().toString()).apply();
+            fetchStatus();
+        });
+        LinearLayout.LayoutParams saveSize = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48));
+        saveSize.topMargin = dp(10);
+        page.addView(save, saveSize);
 
-        TextView note = text("Away from home, connect the phone and this computer with a VPN such as Tailscale, then use the "
-            + "computer's VPN address. The stream has no password: do not open its port to the internet.", 12, Color.GRAY);
+        TextView note = text("Away from home, connect the phone and the computer with a VPN such as Tailscale and use the "
+            + "computer's VPN address. Set a password on the stream server if others share your network.", 12, Color.GRAY);
         note.setPadding(0, dp(16), 0, 0);
         page.addView(note);
 
@@ -135,7 +109,6 @@ public final class MainActivity extends Activity {
         setContentView(scroll);
 
         if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
-        showPlay();
     }
 
     @Override
@@ -149,91 +122,58 @@ public final class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         visible = false;
-        prefs.edit().putString("address", address.getText().toString().trim()).apply();
     }
 
     // Once a second while in view: the displays, and the player's state.
     private void tick() {
         if (!visible) return;
         fetchStatus();
-        showPlay();
+        showPlayer();
         ui.postDelayed(this::tick, 1000);
     }
 
-    /** The address as a URL base: http:// added, and the stream's port when none is given. */
     private String base() {
-        String a = address.getText().toString().trim();
-        if (a.isEmpty()) return null;
-        if (!a.contains("://")) a = "http://" + a;
-        if (a.endsWith("/")) a = a.substring(0, a.length() - 1);
-        String host = a.substring(a.indexOf("://") + 3);
-        if (!host.contains(":")) a += ":8765";
-        return a;
+        return Net.base(prefs.getString("address", ""));
     }
 
-    private void togglePlay() {
-        Intent service = new Intent(this, PlayerService.class);
-        if (PlayerService.running) {
-            stopService(service);
-            PlayerService.running = false;
-        } else {
-            String b = base();
-            if (b == null) {
-                statusLine.setText("Type SimpleScanner's address first.");
-                return;
-            }
-            String q = QUALITIES[Math.max(0, quality.getSelectedItemPosition())];
-            prefs.edit().putString("address", address.getText().toString().trim()).putString("quality", q).apply();
-            service.putExtra(PlayerService.EXTRA_URL, b + "/audio?q=" + q);
-            startForegroundService(service);
-            PlayerService.running = true;
-        }
-        showPlay();
+    private String pass() {
+        return prefs.getString("password", "");
     }
 
-    private void showPlay() {
-        boolean on = PlayerService.running;
-        play.setText(on ? "Stop" : "Play");
-        GradientDrawable bg = new GradientDrawable();
-        bg.setCornerRadius(dp(14));
-        bg.setColor(Color.parseColor(on ? "#8A3A3A" : "#2F7D4F"));
-        play.setBackground(bg);
-        state.setText(PlayerService.state);
-        long total = PlayerService.bytesUsed + statusBytes;
-        used.setText(total == 0 ? "" : "Data used: " + (total < 1_000_000
-            ? (total / 1000) + " kB" : String.format(Locale.US, "%.1f MB", total / 1e6)));
+    private void showPlayer() {
+        state.setText(PlayerService.playingUrl == null ? "Stopped" : PlayerService.state);
+        double mb = PlayerService.megabytesNow() + statusMegabytes;
+        used.setText(mb < 0.01 ? "" : String.format(Locale.US, "Data used: about %.1f MB", mb));
     }
 
     private void fetchStatus() {
         String b = base();
         if (b == null || fetching) return;
         fetching = true;
+        String p = pass();
         net.execute(() -> {
             String error = null;
             JSONArray list = null;
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL(b + "/status").openConnection();
-                c.setConnectTimeout(4000);
-                c.setReadTimeout(4000);
-                try (InputStream in = c.getInputStream()) {
-                    ByteArrayOutputStream body = new ByteArrayOutputStream();
-                    byte[] buf = new byte[4096];
-                    int n;
-                    while ((n = in.read(buf)) > 0) body.write(buf, 0, n);
-                    statusBytes += body.size() + 150;       // and the headers, about
-                    list = new JSONObject(body.toString("UTF-8")).getJSONArray("radios");
-                } finally {
-                    c.disconnect();
-                }
+                String body = Net.request(b + "/status", "GET", p);
+                statusMegabytes += (body.length() + 200) / 1e6;
+                list = new JSONObject(body).getJSONArray("radios");
+            } catch (IOException e) {
+                error = "401".equals(e.getMessage())
+                    ? "SimpleScanner asks for a password: type the stream server's password and press Connect."
+                    : "Cannot reach SimpleScanner at " + b + ". Is its stream server on (Settings tab)?";
             } catch (Exception e) {
-                error = "Cannot reach SimpleScanner at " + b + ". Is Stream switched on in its Settings tab?";
+                error = "SimpleScanner answered with something unexpected. Is the address the stream server's?";
             }
             JSONArray got = list;
             String why = error;
             ui.post(() -> {
                 fetching = false;
                 if (got != null) showRadios(got);
-                else statusLine.setText(why);
+                else {
+                    radios.removeAllViews();
+                    statusLine.setText(why);
+                }
             });
         });
     }
@@ -247,9 +187,11 @@ public final class MainActivity extends Activity {
         }
     }
 
-    // One radio, as its display in SimpleScanner shows it.
+    // One radio: its display, as in SimpleScanner, the calls heard lately, and its buttons.
     private View card(JSONObject r) {
-        boolean on = r.optBoolean("on"), open = r.optBoolean("open"), encrypted = r.optBoolean("encrypted");
+        boolean on = r.optBoolean("on"), open = r.optBoolean("open");
+        String path = r.optString("path");
+        JSONObject d = r.optJSONObject("detail");
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(14), dp(10), dp(14), dp(12));
@@ -262,26 +204,154 @@ public final class MainActivity extends Activity {
         lp.bottomMargin = dp(12);
         c.setLayoutParams(lp);
 
-        c.addView(row(r.optString("name"), on ? r.optString("activity") : "Off"));
-        TextView hz = text(on ? String.format(Locale.US, "%.4f MHz", r.optDouble("hz") / 1e6) : "—", 30, LCD);
-        hz.setTypeface(Typeface.MONOSPACE);
-        c.addView(hz);
-        addIf(c, r.optString("channel"), 18, Color.parseColor("#E8FFF0"), true);
-        addIf(c, r.optString("detail"), 14, DIM, false);
-        addIf(c, r.optString("info"), 14, DIM, false);
-        String digital = r.optString("digital");
-        if (!digital.isEmpty()) addIf(c, digital + (encrypted ? " (encrypted)" : ""), 14, encrypted ? RED : AMBER, false);
-        double level = r.optDouble("levelDb", -140);
-        View meters = row(r.optString("mode"), Math.round(level) + " dB");
+        String activity = !on ? "Off" : d != null ? d.optString("activity") : r.optBoolean("scanning") ? "Scanning" : "";
+        c.addView(row(r.optString("name"), activity));
+        if (d != null) {
+            TextView hz = text(on ? String.format(Locale.US, "%.4f MHz", d.optDouble("hz") / 1e6) : "—", 30, LCD);
+            hz.setTypeface(Typeface.MONOSPACE);
+            c.addView(hz);
+            addIf(c, d.optString("channel"), 18, Color.parseColor("#E8FFF0"), true);
+            addIf(c, d.optString("who"), 14, DIM, false);
+            addIf(c, d.optString("info"), 14, DIM, false);
+            String digital = d.optString("digital");
+            boolean encrypted = d.optBoolean("encrypted");
+            if (!digital.isEmpty()) addIf(c, digital + (encrypted ? " (encrypted)" : ""), 14, encrypted ? RED : AMBER, false);
+        } else {
+            // An older SimpleScanner: the one line its page shows.
+            addIf(c, on ? r.optString("title") : "Off", 18, LCD, true);
+        }
+        double level = r.optDouble("level", -140);
+        View meters = row(d != null ? d.optString("mode") : "", Math.round(level) + " dB");
         meters.setPadding(0, dp(6), 0, 0);
         c.addView(meters);
         ProgressBar bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(90);
         bar.setProgress((int) Math.max(0, Math.min(90, level + 130)));
-        bar.setProgressTintList(android.content.res.ColorStateList.valueOf(OPEN));
+        bar.setProgressTintList(ColorStateList.valueOf(OPEN));
         c.addView(bar);
-        addIf(c, r.optString("status"), 13, DIM, false);
+
+        // Its buttons: Listen (or Stop), Scan (or Stop), Skip, Avoid.
+        String streamUrl = base() + path;
+        boolean listening = streamUrl.equals(PlayerService.playingUrl);
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setPadding(0, dp(10), 0, 0);
+        Button listen = button(listening ? "Stop" : "Listen", listening ? RED_BUTTON : GREEN_BUTTON);
+        listen.setOnClickListener(v -> toggleListen(streamUrl, r.optString("name"), r.optInt("kbps", 32)));
+        buttons.addView(listen, weight());
+        if (on) {
+            boolean scanning = r.optBoolean("scanning");
+            Button scan = button(scanning ? "Stop" : "Scan", GREY_BUTTON);
+            scan.setOnClickListener(v -> press(path, "scan"));
+            buttons.addView(scan, weight());
+            Button skip = button("Skip", GREY_BUTTON);
+            skip.setEnabled(r.optBoolean("canSkip"));
+            skip.setAlpha(skip.isEnabled() ? 1f : 0.4f);
+            skip.setOnClickListener(v -> press(path, "skip"));
+            buttons.addView(skip, weight());
+            Button avoid = button("Avoid", GREY_BUTTON);
+            avoid.setEnabled(r.optBoolean("canAvoid"));
+            avoid.setAlpha(avoid.isEnabled() ? 1f : 0.4f);
+            avoid.setOnClickListener(v -> press(path, "avoid"));
+            buttons.addView(avoid, weight());
+        }
+        c.addView(buttons);
+
+        // The calls heard lately: the last three.
+        JSONArray calls = r.optJSONArray("calls");
+        if (calls != null && calls.length() > 0) {
+            TextView head = text("Heard lately", 12, Color.GRAY);
+            head.setPadding(0, dp(10), 0, dp(2));
+            c.addView(head);
+            for (int k = 0; k < Math.min(3, calls.length()); k++) {
+                JSONObject call = calls.optJSONObject(k);
+                if (call == null) continue;
+                String at = call.optString("at");
+                String time = at.length() >= 16 ? localTime(at) : "";
+                c.addView(text(time + "  " + call.optString("title") + "  (" + call.optInt("seconds") + " s)", 13, DIM));
+            }
+        }
         return c;
+    }
+
+    // "2026-12-13T13:05:09Z" as this phone's time of day.
+    private static String localTime(String utc) {
+        try {
+            java.text.SimpleDateFormat in = new java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+            in.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
+            java.util.Date d = in.parse(utc);
+            return new java.text.SimpleDateFormat("HH:mm", Locale.getDefault()).format(d);
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private void toggleListen(String url, String name, int kbps) {
+        Intent service = new Intent(this, PlayerService.class);
+        if (url.equals(PlayerService.playingUrl)) {
+            stopService(service);
+            PlayerService.playingUrl = null;
+        } else {
+            service.putExtra(PlayerService.EXTRA_URL, url);
+            service.putExtra(PlayerService.EXTRA_PASSWORD, pass());
+            service.putExtra(PlayerService.EXTRA_NAME, name);
+            service.putExtra(PlayerService.EXTRA_KBPS, kbps);
+            startForegroundService(service);
+            PlayerService.playingUrl = url;
+        }
+        showPlayer();
+        fetchStatus();
+    }
+
+    // A button: POST /radioN/scan, /skip or /avoid; SimpleScanner does it as its own button would.
+    private void press(String path, String action) {
+        String b = base();
+        if (b == null) return;
+        String p = pass();
+        net.execute(() -> {
+            String message = null;
+            try {
+                JSONObject answer = new JSONObject(Net.request(b + path + "/" + action, "POST", p));
+                if (!answer.optBoolean("ok")) message = answer.optString("message", "It could not be done.");
+            } catch (Exception e) {
+                message = "SimpleScanner did not answer.";
+            }
+            String m = message;
+            ui.post(() -> {
+                if (m != null) Toast.makeText(this, m, Toast.LENGTH_SHORT).show();
+                fetchStatus();
+            });
+        });
+    }
+
+    private LinearLayout.LayoutParams weight() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(0, dp(44), 1);
+        p.rightMargin = dp(6);
+        return p;
+    }
+
+    private Button button(String s, int color) {
+        Button b = new Button(this);
+        b.setText(s);
+        b.setAllCaps(false);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        b.setPadding(0, 0, 0, 0);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setCornerRadius(dp(10));
+        bg.setColor(color);
+        b.setBackground(bg);
+        return b;
+    }
+
+    private EditText edit(String value, String hint, int variation) {
+        EditText e = new EditText(this);
+        e.setSingleLine(true);
+        e.setInputType(InputType.TYPE_CLASS_TEXT | variation);
+        e.setTextColor(TEXT);
+        e.setHint(hint);
+        e.setHintTextColor(Color.GRAY);
+        e.setText(value);
+        return e;
     }
 
     private void addIf(LinearLayout c, String s, int sp, int color, boolean bold) {
@@ -294,6 +364,7 @@ public final class MainActivity extends Activity {
     private View row(String left, String right) {
         LinearLayout row = new LinearLayout(this);
         TextView l = text(left, 13, DIM), r = text(right, 13, DIM);
+        r.setGravity(Gravity.END);
         row.addView(l, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         row.addView(r);
         return row;

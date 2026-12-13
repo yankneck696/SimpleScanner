@@ -48,9 +48,6 @@ public sealed partial class MemoryRow(MemoryChannel channel, Action changed) : O
     }
 }
 
-/// <summary>A stretch of band the Search tab can fill in with one click.</summary>
-public sealed record SearchRange(string Label, string From, string To);
-
 /// <summary>
 /// A frequency of the selected radio's groups, as a line under the user groups on Operate. Its tick is
 /// the Scan tick of the stored channels on that frequency.
@@ -136,6 +133,8 @@ public sealed partial class MainViewModel : ObservableObject
     public IReadOnlyList<RadioViewModel> RadioList { get; }
     /// <summary>The radio the display shows and the controls work.</summary>
     [ObservableProperty] private RadioViewModel _radio;
+    /// <summary>The Sound tab: the EQ and compressor for every radio.</summary>
+    public SoundViewModel Sound { get; }
     /// <summary>Several radios are running: each has a strip of its own in place of the one display.</summary>
     public bool IsMulti => RadioList.Count > 1;
     public bool IsSingle => RadioList.Count == 1;
@@ -258,18 +257,33 @@ public sealed partial class MainViewModel : ObservableObject
         ShownActive = f.Length == 0 ? ActiveFrequencies : ActiveFrequencies.Where(a => Has(a.Name) || a.Frequency.StartsWith(f, StringComparison.Ordinal)).ToList();
     }
 
-    public IReadOnlyList<SearchRange> SearchRanges { get; } =
-    [
-        new("Airband 118–137", "118", "137"), new("2 m 144–148", "144", "148"), new("VHF high 148–174", "148", "174"),
-        new("Marine 156–162", "156", "162.025"), new("NOAA 162.40–162.55", "162.4", "162.55"),
-        new("70 cm 420–450", "420", "450"), new("UHF 450–470", "450", "470"),
-    ];
+    /// <summary>The Search tab's quick range buttons, in the user's order (Edit ranges changes them).</summary>
+    [ObservableProperty] private IReadOnlyList<QuickRange> _searchRanges = [];
+    /// <summary>There is at least one quick range: otherwise the tab says how to add one.</summary>
+    public bool HasSearchRanges => SearchRanges.Count > 0;
+    partial void OnSearchRangesChanged(IReadOnlyList<QuickRange> value)
+    {
+        OnPropertyChanged(nameof(HasSearchRanges));
+        // The hunt's choices follow the list, ticked as they were by name.
+        if (HuntRanges is null) return;
+        MakeHuntRanges(HuntRanges.Where(c => c.IsOn).Select(c => c.Range.Label).ToList());
+        HuntRangesTicked();             // a range taken out or renamed is no longer among those ticked
+    }
 
     [RelayCommand]
-    private void SetSearchRange(SearchRange range)
+    private void SetSearchRange(QuickRange range)
     {
-        SearchFrom = range.From;
-        SearchTo = range.To;
+        SearchFrom = QuickRange.Text(range.FromMHz);
+        SearchTo = QuickRange.Text(range.ToMHz);
+    }
+
+    /// <summary>The list from the Edit ranges window: shown at once and saved. Entries that are not valid are left out.</summary>
+    public void SetSearchRanges(IEnumerable<QuickRange> ranges)
+    {
+        var list = QuickRange.Clean(ranges);
+        _settings.SearchRanges = list;
+        SearchRanges = list;
+        _settings.Save();
     }
 
     /// <summary>The deck's "Controls for" buttons: make this radio the one the controls work, as clicking its display does.</summary>
@@ -290,9 +304,14 @@ public sealed partial class MainViewModel : ObservableObject
     /// <param name="receivers">One for each radio to run, the window's own first. The first takes the settings of
     /// the radio it will open, or those last used; each other takes the settings kept under its serial number.</param>
     /// <param name="trunks">The stored trunked systems; by default those in the same database as <paramref name="memories"/>.</param>
-    public MainViewModel(Settings settings, IReadOnlyList<IReceiver> receivers, MemoryStore memories, Trunk.TrunkStore? trunks = null)
+    /// <param name="streamLogins">Where the stream server's password is kept; by default the system's own place.</param>
+    /// <param name="feedLogins">Where each feed's password is kept, by the feed's id; by default the system's own place.</param>
+    public MainViewModel(Settings settings, IReadOnlyList<IReceiver> receivers, MemoryStore memories, Trunk.TrunkStore? trunks = null,
+        RadioReference.IRrLogins? streamLogins = null, Func<string, RadioReference.IRrLogins>? feedLogins = null)
     {
         _settings = settings;
+        _streamLogins = streamLogins;
+        _feedLogins = feedLogins;
         _memories = memories;
         _trunks = trunks ?? new Trunk.TrunkStore(memories.FilePath);
         var radios = new List<RadioViewModel>();
@@ -309,8 +328,7 @@ public sealed partial class MainViewModel : ObservableObject
             radios.Add(radio);
         }
         RadioList = radios;
-        // After RadioList: both servers read the radios as they start.
-        if (settings.StreamOn) SetStream(true);
+        // After RadioList: the TCI server reads the radios as it starts.
         if (settings.TciOn) SetTci(true);
         _radio = radios[0];
         _radio.IsSelected = true;
@@ -318,7 +336,7 @@ public sealed partial class MainViewModel : ObservableObject
         {
             r.PropertyChanged += (_, e) =>
             {
-                if (e.PropertyName is nameof(RadioViewModel.IsScanning) or nameof(RadioViewModel.IsSearching)) ScanStateChanged();
+                if (e.PropertyName is nameof(RadioViewModel.IsScanning) or nameof(RadioViewModel.IsSearching) or nameof(RadioViewModel.IsHunting)) ScanStateChanged();
                 else if (e.PropertyName is nameof(RadioViewModel.FrequencyHz) && r == _radio) MarkTuned();
                 else if (e.PropertyName is nameof(RadioViewModel.Name)) OnPropertyChanged(nameof(GroupsTitle));
                 else if (e.PropertyName is nameof(RadioViewModel.IsOn)) MarkInUse();
@@ -343,20 +361,35 @@ public sealed partial class MainViewModel : ObservableObject
         _selectedInterfaceSize = InterfaceSizes.FirstOrDefault(z => Math.Abs(ScaleOf(z) - settings.InterfaceScale) < 0.001) ?? AutoSize;
         ApplyAppearance(_selectedAppearance);
         _loading = false;
+        Sound = new SoundViewModel(settings.Shaping ?? SoundShaping.Default);
+        Sound.Changed += s =>
+        {
+            foreach (var r in RadioList) r.SetShaping(s);
+            _settings.Shaping = s;
+            _dirty = true;
+        };
         foreach (var r in radios)
         {
+            r.HitHeard = OnHit;
+            r.SetShaping(Sound.Shaping);
             r.SetAvoidTime(_selectedAvoidTime);
             r.SetResumeTime(_selectedResumeTime);
             r.SetMultiHangTime(_selectedMultiHangTime);
         }
         RefreshMemories(_groups[_radio]);
         _loading = true;
-        SearchFrom = settings.SearchFromMHz.ToString("0.####", CultureInfo.InvariantCulture);
-        SearchTo = settings.SearchToMHz.ToString("0.####", CultureInfo.InvariantCulture);
+        SearchRanges = settings.SearchRanges = QuickRange.Clean(settings.SearchRanges);
+        SearchFrom = QuickRange.Text(settings.SearchFromMHz);
+        SearchTo = QuickRange.Text(settings.SearchToMHz);
+        LogSearchHits = settings.HuntLogSearch;
+        MakeHuntRanges(settings.HuntRanges);
         RefreshAudioDevices(settings.AudioDevice);
         _loading = false;
         foreach (var r in radios) r.SetAudioDevice(SelectedAudioDevice == DefaultDevice ? null : SelectedAudioDevice);
 
+        OpenHuntsIfKept();
+        InitStreams();
+        InitFeeds();
         _timer = new DispatcherTimer(TimeSpan.FromMilliseconds(50), DispatcherPriority.Background, (_, _) => Tick());
         _timer.Start();
     }
@@ -394,77 +427,6 @@ public sealed partial class MainViewModel : ObservableObject
 
     // ---- several radios ----------------------------------------------------------------------
 
-    // ---- the stream to the home network -----------------------------------------------------------
-
-    private Remote.StreamServer? _stream;
-    private string _streamText = "";
-
-    /// <summary>The sound streamed to phones and tablets on the home network (see Remote.StreamServer); kept for the next start.</summary>
-    public bool StreamOn
-    {
-        get => _stream is not null;
-        set
-        {
-            if (value == StreamOn) return;
-            SetStream(value);
-            _settings.StreamOn = _stream is not null;
-            _settings.Save();
-            OnPropertyChanged();
-        }
-    }
-
-    /// <summary>Where to listen, or why it could not start; empty while off.</summary>
-    public string StreamText
-    {
-        get => _streamText;
-        private set
-        {
-            _streamText = value;
-            OnPropertyChanged();
-        }
-    }
-
-    private void SetStream(bool on)
-    {
-        _stream?.Dispose();
-        _stream = null;
-        if (!on)
-        {
-            StreamText = "";
-            return;
-        }
-        if (Remote.AudioStreamHub.Current is not { } hub)
-        {
-            StreamText = "The stream could not be started: the radios' sound is not being gathered (see SimpleScanner.log).";
-            return;
-        }
-        int port = _settings.StreamPort is > 0 and < 65536 ? _settings.StreamPort : Remote.StreamServer.DefaultPort;
-        try
-        {
-            ShareStreamRadios();
-            _stream = new Remote.StreamServer(hub, port, () => _streamRadios);
-            var addresses = _stream.Addresses;
-            StreamText = addresses.Count == 0
-                ? $"On, at port {_stream.Port}, but this computer is on no network."
-                : $"On your phone or tablet, open {string.Join(" or ", addresses)} and press Play.";
-        }
-        catch (System.Net.Sockets.SocketException e)
-        {
-            StreamText = $"Port {port} is in use by another program ({e.Message}). Set another as StreamPort in settings.json.";
-        }
-    }
-
-    // What each radio's display shows, for the page's /status (and the Android app): read from the UI thread each tick.
-    private volatile Remote.StreamRadio[] _streamRadios = [];
-
-    private void ShareStreamRadios()
-    {
-        if (RadioList is null) return;      // not yet made: nothing to show
-        _streamRadios = [.. RadioList.Select(r => new Remote.StreamRadio(r.Name, r.IsOn, r.FrequencyHz, r.ModeText, r.BandName,
-            r.DetailText, r.InfoText, r.DigitalText, r.Level, r.SquelchOpen, r.IsEncrypted,
-            r.IsTrunking ? "Trunking" : r.IsSearching ? "Searching" : r.IsScanning ? "Scanning" : "Holding", r.Status))];
-    }
-
     // ---- TCI ---------------------------------------------------------------------------------------
 
     private Remote.TciServer? _tci;
@@ -492,7 +454,7 @@ public sealed partial class MainViewModel : ObservableObject
     [
         new("This computer only (127.0.0.1)", 0),
         new("Every network (0.0.0.0)", 1),
-        .. Remote.StreamServer.LocalAddresses().Select((a, k) => new Choice($"Only {a}", 2 + k)),
+        .. Remote.TciServer.LocalAddresses().Select((a, k) => new Choice($"Only {a}", 2 + k)),
     ];
 
     private string TciAddress => _settings.TciAddress ?? (_settings.TciAllNetworks ? TciEveryNetwork : TciThisComputer);
@@ -628,7 +590,7 @@ public sealed partial class MainViewModel : ObservableObject
                 _settings.TciLog ? global::SimpleScanner.Radio.RadioLog.Write : null);
             _tci = new Remote.TciServer(new TciRadios(this), Remote.AudioStreamHub.Current, options);
             IEnumerable<string> hosts = address == TciEveryNetwork
-                ? Remote.StreamServer.LocalAddresses().Select(a => a.ToString()).Prepend("localhost")
+                ? Remote.TciServer.LocalAddresses().Select(a => a.ToString()).Prepend("localhost")
                 : address == TciThisComputer ? ["localhost"] : [address];
             _tciWhere = string.Join(" or ", hosts.Select(h => $"{h}:{_tci.Port}"));
             ShowTciClients();
@@ -1157,6 +1119,9 @@ public sealed partial class MainViewModel : ObservableObject
 
     public void SaveSettings() => _settings.Save();
 
+    /// <summary>The settings themselves, for windows that keep a few of their own there (the hunter's fill-in).</summary>
+    internal Settings Settings => _settings;
+
     /// <summary>The channel editor has changed the stored channels: show them again.</summary>
     public void MemoriesEdited()
     {
@@ -1292,24 +1257,12 @@ public sealed partial class MainViewModel : ObservableObject
             radio.Status = "Start the radio first";
             return;
         }
-        var list = new List<ScanChannel>();
-        for (double f = lo; f <= hi + 1 && list.Count < 40000;)
-        {
-            // Channels sit on whole multiples of the step (154.935 MHz is 20658 x 7.5 kHz), so the
-            // raster is counted from zero, not from where the search happens to start.
-            var band = BandPlan.Find(f);
-            double step = radio.SelectedStep.Value > 0 ? radio.SelectedStep.Value : band.StepHz;
-            double channel = Math.Ceiling(f / step - 1e-6) * step;
-            if (channel > hi + 1) break;
-            band = BandPlan.Find(channel);
-            if (!band.Blocked) list.Add(new ScanChannel("", Math.Round(channel / 10) * 10, band.Mode, band.BandwidthHz));
-            f = channel + step;
-        }
+        var list = Hunter.HuntList.Raster(lo, hi, radio.SelectedStep.Value);
         if (list.Count == 0) return;
         _settings.SearchFromMHz = lo / 1e6;
         _settings.SearchToMHz = hi / 1e6;
         _dirty = true;
-        radio.StartSearch(list);
+        radio.StartSearch(list, LogSearchHits);
     }
 
     private static bool TryMHz(string text, out double hz)
@@ -1323,7 +1276,7 @@ public sealed partial class MainViewModel : ObservableObject
     // starts again only the scans whose list it changes.
     private readonly Dictionary<RadioViewModel, List<ScanChannel>> _scanLists = [];
 
-    private IEnumerable<RadioViewModel> Scanners => RadioList.Where(r => r.IsOn && r.IsScanning && !r.IsSearching);
+    private IEnumerable<RadioViewModel> Scanners => RadioList.Where(r => r.IsOn && r.IsScanning && !r.IsSearching && !r.IsHunting);
 
     /// <summary>
     /// Scan the ticked channels of the selected radio's groups with that radio, or stop its scan (or its
@@ -1331,9 +1284,11 @@ public sealed partial class MainViewModel : ObservableObject
     /// whose groups have channels in common both scan them.
     /// </summary>
     [RelayCommand]
-    private void ToggleScan()
+    private void ToggleScan() => ToggleScanFor(Radio);
+
+    /// <summary>Start or stop a radio's scan, whichever radio the controls are working (the web page's Scan button).</summary>
+    internal void ToggleScanFor(RadioViewModel radio)
     {
-        var radio = Radio;
         if (radio.IsScanning)
         {
             radio.StopScan();
@@ -1346,7 +1301,7 @@ public sealed partial class MainViewModel : ObservableObject
         }
         if (ScanListOf(radio) is not (var members, var list))
         {
-            radio.Status = SelectedGroups.Count == 0 ? "No groups are ticked: tick one or more on Groups"
+            radio.Status = GroupsOf(radio).Count == 0 ? "No groups are ticked: tick one or more on Groups"
                 : "No channels are ticked for scanning in the groups shown";
             return;
         }
@@ -1491,7 +1446,11 @@ public sealed partial class MainViewModel : ObservableObject
         foreach (var r in RadioList) r.Tick();
         StepPartners();
         if (_tci is not null) ShareTciRadios();
-        if (_stream is not null) ShareStreamRadios();
+        Sound.RadioName = Radio.Name;
+        Sound.RadioOn = Radio.ShapingOn;
+        Sound.ReductionDb = Math.Round(Radio.ShapingReductionDb, 1);
+        StreamTick();
+        FeedTick();
         if (++_ticks % 100 == 0 && (_dirty || RadioList.Any(r => r.Dirty))) Save();
     }
 
@@ -1516,6 +1475,7 @@ public sealed partial class MainViewModel : ObservableObject
         _settings.AvoidMinutes = (int)SelectedAvoidTime.Value;
         _settings.ResumeSeconds = (int)SelectedResumeTime.Value;
         _settings.MultiHangSeconds = (int)SelectedMultiHangTime.Value;
+        _settings.Shaping = Sound.Shaping;
         _settings.Groups = GroupsOf(first);       // the shared ones of before, for a build from before
         _settings.Group = null;
         _settings.AudioDevice = SelectedAudioDevice == DefaultDevice ? null : SelectedAudioDevice;
@@ -1525,7 +1485,21 @@ public sealed partial class MainViewModel : ObservableObject
     public void Shutdown()
     {
         _timer.Stop();
+        KeepFeedPasswords();        // one typed in the last moment, before the settings say whether one is kept
         Save();
-        foreach (var r in RadioList) r.Dispose();
+        StopFeeds();
+        StopStreams();
+        // A search that logs: its last stop is a hit, to be kept before the radios go. A helper's comes with its next
+        // status, a twentieth of a second later.
+        bool waiting = false;
+        foreach (var r in RadioList) waiting |= r.EndHits();
+        if (waiting) Thread.Sleep(200);
+        foreach (var r in RadioList)
+        {
+            r.TakeHits();
+            r.Dispose();
+            r.TakeHits();
+        }
+        _hunts?.Dispose();
     }
 }

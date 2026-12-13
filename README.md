@@ -46,14 +46,27 @@ talkgroups and the recent calls with what became of each.
 - Tuning by typing a frequency, by step buttons, or by rolling the mouse wheel over a digit
 - Mode, filter and step chosen from a United States band plan, or by hand
 - Squelch, a level bar, and automatic front-end gain
+- An EQ (six bands, with its curve) and a compressor, the same for every radio and switched on for
+  each radio on its own, with presets, from a gentle speech lift to a hard 12:1 levelling
 - Tone squelch (TSQL): CTCSS, DCS and P25 NAC decoding, and per-channel tone filters
 - Stored channels in groups (a channel can be in several), a scan over the groups chosen that
-  looks at several megahertz at a time, and a search between two frequencies
+  looks at several megahertz at a time, and a search between two frequencies, with quick range
+  buttons you can add to, change and put in your own order
+- Signal Hunter: a search logs every frequency it stops on that you have not stored, with the
+  tone, DCS code, NAC or digital format heard, for you to look over, ignore, or save to a group;
+  a silent hunt through several ranges stops on each signal only long enough to tell what it is;
+  your county's RadioReference listings, fetched into the hunter's own file, say whose they may be
+- Listening from another device: a built-in stream server (off until switched on) serves each
+  radio's sound as MP3 on your network, with a web page showing what each radio is receiving, its
+  level and the calls heard lately, with Scan/Stop, Skip and Avoid for each radio, and stream titles
+  for players such as VLC
+- Feeds to a server: send any radio to an Icecast server or to your Broadcastify feed (Broadcastify's
+  16 kbps format fixed for you), with titles, reconnecting by itself
 - Several radios at once, each with its own display, groups and scan (see "Several radios" below)
 - Multi Monitor: a scan that finds several active channels within one tuning of the radio plays
   up to four at once, each from its own place between the speakers (see "Multi Monitor" below)
 - The controls used all the time (Scan, Tune, Audio) always in view under the display; groups,
-  channels, search, trunk mode, radio and app settings in tabs below them. The cards go from one row
+  channels, search, trunk mode, sound (EQ and compressor), radio and app settings in tabs below them. The cards go from one row
   to two, and the Radio and Settings tabs' cards one under another, as the window narrows
 - Small screens, such as a 1024 × 600 touch screen: the window can be made as small as about
   720 × 420, and scrolls rather than squeezing what it shows. **Interface size** (Settings: Auto,
@@ -152,28 +165,20 @@ to a ticked talkgroup, and comes back after it.
   as in Multi Monitor. A conversation keeps its row through the Multi hang time; a call outside
   the 6.4 MHz is followed only when no other is held.
 
-### Easier listening
-
-Per radio, on the Radio tab: a leveller (off, light, medium, strong) that brings each call to about the same
-loudness without lifting noise, and a low/mid/high tone control with presets (Flat, Voice clarity, Less hiss). Each
-call is shaped before mixing, so the speakers, the phone stream and TCI all get it.
-
 ### TCI
 
 A TCI server (protocol 1.5) for loggers, band maps and remote listening programs, off until switched on in
 Settings. Each radio is a TCI receiver: its frequency, mode, squelch, volume, mute and filter width can be read and
 set, its signal level read, and its own sound taken at 8 to 48 kHz. Receive only. Programs on this computer only,
-unless "other computers" is ticked. Mute now silences only this computer's speakers: the phone stream and TCI keep
-the sound.
+unless "other computers" is ticked. Mute silences only this computer's speakers: TCI programs keep the sound (the
+stream server takes it before the volume anyway).
 
-### Listening on mobile data, and the Android app
+### The Android app
 
-The phone stream has a Data saver: one channel of 4-bit ADPCM at 12 kHz (about 48 kbit/s while something is heard,
-or 32 kbit/s at 8 kHz with Smallest), with only a keep-alive while the squelch is shut. That is 95 to 97% less than
-the full stream, and much less again on a quiet scanner. Above the Play button, the page shows each radio's
-display, read from `/status`. SimpleScanner Remote, the Android app in `android/`, shows the same displays and plays the
-small stream with the screen off. The Android workflow builds its APK. Away from home, reach the computer
-through a VPN such as Tailscale: the stream has no password.
+SimpleScanner Remote, the Android app in `android/`, works with the stream server (Settings tab, Listen from another
+device): each radio's display (frequency, mode, channel, who, NAC, talkgroup and radio ID, level), the calls heard
+lately, Listen with the screen off, and Scan, Skip and Avoid, with the server's password if it has one. The
+Android workflow builds its APK. Away from home, reach the computer through a VPN such as Tailscale.
 
 ### Several radios
 
@@ -327,7 +332,8 @@ built and started by the CI, but not yet tried with a radio: reports are welcome
 The native libraries are built by the first `dotnet build` on macOS and Linux (on macOS for both
 Apple silicon and Intel; on Windows `scripts/make-windows.sh` builds them with MinGW's gcc); they
 need a C compiler (gcc or clang): audio output (`native/audio`, miniaudio behind a small C shim),
-digital voice (`native/digital`, P25, DMR, NXDN and D-STAR) and the AMBE+2 decoder (`native/ambe`). After
+digital voice (`native/digital`, P25, DMR, NXDN and D-STAR), the MP3 encoder for the streams
+(`native/encode`, LAME) and the AMBE+2 decoder (`native/ambe`). After
 changing C code, run that library's `build.sh` again. The packages are built by the Packages
 workflow (`.github/workflows/packages.yml`), run by hand.
 
@@ -346,8 +352,9 @@ License, version 3 or (at your option) any later version: GPL-3.0-or-later, see 
 
 It includes miniaudio (`native/audio/miniaudio.h`, public domain or MIT-0, its authors' choice);
 a part of RadioFoundry for the digital voice receivers (`native/digital/radiofoundry`, MIT, with an
-IMBE dequantizer from mbelib, ISC); a voice bit table from DSD in the D-STAR receiver (ISC); and the
-mbelib AMBE decoders (`native/ambe/mbelib`, ISC). The app is built on Avalonia, SkiaSharp,
+IMBE dequantizer from mbelib, ISC); a voice bit table from DSD in the D-STAR receiver (ISC); the
+mbelib AMBE decoders (`native/ambe/mbelib`, ISC); and the LAME MP3 encoder (`native/encode/lame`,
+LGPL-2). The app is built on Avalonia, SkiaSharp,
 CommunityToolkit.Mvvm and Microsoft.Data.Sqlite with SQLite, and uses the Inter typeface. Their
 notices ship with the app in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 

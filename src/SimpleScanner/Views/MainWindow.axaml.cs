@@ -246,6 +246,21 @@ public partial class MainWindow : Window
         Avalonia.Threading.Dispatcher.UIThread.Post(() => StoreName.Focus(), Avalonia.Threading.DispatcherPriority.Background);
     }
 
+    private bool _editingRanges;
+
+    /// <summary>The Search tab's Edit…: the quick ranges in a dialog; what is saved there replaces the buttons.</summary>
+    private async void OnEditRanges(object? sender, RoutedEventArgs e)
+    {
+        if (DataContext is not MainViewModel main || _editingRanges) return;
+        _editingRanges = true;
+        try
+        {
+            var editor = new QuickRangesWindow { DataContext = new QuickRangesViewModel(main.SearchRanges, main.SearchFrom, main.SearchTo) };
+            if (await editor.ShowDialog<IReadOnlyList<QuickRange>?>(this) is { } list) main.SetSearchRanges(list);
+        }
+        finally { _editingRanges = false; }
+    }
+
     private void OnOpenChannels(object? sender, RoutedEventArgs e) =>
         // After the click is over, so the main window does not take the focus back from the editor.
         Avalonia.Threading.Dispatcher.UIThread.Post(OpenChannels);
@@ -303,6 +318,62 @@ public partial class MainWindow : Window
     }
 
     private HelpWindow? _help;
+    private HuntLogWindow? _huntLog;
+
+    private void OnOpenHuntLog(object? sender, RoutedEventArgs e) => OpenHuntLog();
+
+    /// <summary>Open the Signal Hunter's log, or bring it forward if it is already open.</summary>
+    public void OpenHuntLog()
+    {
+        if (DataContext is not MainViewModel main) return;
+        if (_huntLog is not null)
+        {
+            _huntLog.Activate();
+            return;
+        }
+        var vm = new HuntLogViewModel(main.Hunts, main.Store, main.TuneToHit, main.MemoriesEdited);
+        _huntLog = new HuntLogWindow { DataContext = vm };
+        var log = _huntLog;
+        vm.FillRequested += () => OpenRrFill(main, log);
+        vm.LookUpRequested += async (page, mhz) =>
+        {
+            try
+            {
+                if (log.Clipboard is { } clipboard) await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, mhz);
+                await log.Launcher.LaunchUriAsync(new Uri(page));
+            }
+            catch (Exception e) { vm.Status = "The browser could not be opened: " + e.Message; }
+        };
+        _huntLog.Closed += (_, _) =>
+        {
+            _rrFill?.Close();
+            _huntLog = null;
+        };
+        _huntLog.Show(this);
+    }
+
+    private RrFillWindow? _rrFill;
+
+    /// <summary>Open the hunter's fill-in from RadioReference over its log, or bring it forward.</summary>
+    private void OpenRrFill(MainViewModel main, Window owner)
+    {
+        if (_rrFill is not null)
+        {
+            _rrFill.Activate();
+            return;
+        }
+        var cache = new RrCache();
+        var client = new RrClient(cache);
+        var vm = new RrFillViewModel(main.Hunts, client, main.Settings, main.SaveSettings);
+        _rrFill = new RrFillWindow { DataContext = vm };
+        _rrFill.Closed += (_, _) =>
+        {
+            client.Dispose();
+            cache.Dispose();
+            _rrFill = null;
+        };
+        _rrFill.Show(owner);
+    }
 
     /// <summary>Open the Help, or bring it forward if it is already open; at this section, when one is named.</summary>
     public void OpenHelp(string? section = null)

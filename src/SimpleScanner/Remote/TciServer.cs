@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 KC2RGW Chris
 
+using System.Net.NetworkInformation;
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Net;
@@ -173,6 +174,25 @@ public sealed class TciServer : IDisposable
     private void Gone(Client c)
     {
         lock (_clients) _clients.Remove(c);
+    }
+
+    /// <summary>This computer's IPv4 addresses on its networks (not loopback, not link-local), for the Listen on choices.</summary>
+    internal static IEnumerable<IPAddress> LocalAddresses()
+    {
+        NetworkInterface[] all;
+        try { all = NetworkInterface.GetAllNetworkInterfaces(); }
+        catch (NetworkInformationException) { yield break; }
+        foreach (var nic in all)
+        {
+            if (nic.OperationalStatus != OperationalStatus.Up || nic.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+            IPInterfaceProperties props;
+            try { props = nic.GetIPProperties(); }
+            catch (NetworkInformationException) { continue; }
+            foreach (var u in props.UnicastAddresses)
+                if (u.Address.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(u.Address)
+                    && !u.Address.ToString().StartsWith("169.254.", StringComparison.Ordinal))
+                    yield return u.Address;
+        }
     }
 
     public void Dispose()

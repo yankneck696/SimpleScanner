@@ -3,6 +3,7 @@
 
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using SimpleScanner.Digital;
@@ -181,6 +182,24 @@ public sealed class RemoteReceiver : IReceiver
                             if (status.Seq >= _lastChange && gen == _gen && !_holdReports) Volatile.Write(ref _s, status);
                         }
                         first.Set();
+                        break;
+                    // A replaced helper's hits were still heard on the air: they are kept.
+                    case "hits" when m.Arg is { } arg:
+                        try
+                        {
+                            foreach (var hit in arg.Deserialize<List<Hunter.SignalHit>>(WireMessage.Json) ?? [])
+                            {
+                                _hits.Enqueue(hit);
+                                while (_hits.Count > 500 && _hits.TryDequeue(out _)) { }
+                            }
+                        }
+                        catch (JsonException) { }
+                        break;
+                    // Likewise a replaced helper's last MP3: the stream carries on from the new one.
+                    case "mp3" when m.Arg is { ValueKind: JsonValueKind.String } arg
+                        && int.TryParse(m.Name, NumberStyles.None, CultureInfo.InvariantCulture, out int kbps):
+                        try { KeepStream(kbps, arg.GetBytesFromBase64()); }
+                        catch (FormatException) { }
                         break;
                     case "reply":
                         if (_waiting.TryRemove(m.Id, out var waiter)) waiter.TrySetResult(m);
@@ -414,12 +433,6 @@ public sealed class RemoteReceiver : IReceiver
         set => Set(nameof(AudioDevice), value, s => s with { AudioDevice = value });
     }
 
-    public Dsp.AudioShaping Shaping
-    {
-        get => Status.Shaping ?? Dsp.AudioShaping.Off;
-        set => Set(nameof(Shaping), value, s => s with { Shaping = value });
-    }
-
     public bool SpeakerMuted
     {
         get => Status.SpeakerMuted;
@@ -437,6 +450,74 @@ public sealed class RemoteReceiver : IReceiver
         get => Status.Pan;
         set => Set(nameof(Pan), value, s => s with { Pan = Math.Clamp(value, -1, 1) });
     }
+
+    public bool LogHits
+    {
+        get => Status.LogHits;
+        set => Set(nameof(LogHits), value, s => s with { LogHits = value });
+    }
+
+    public bool Hunting
+    {
+        get => Status.Hunting;
+        set => Set(nameof(Hunting), value, s => s with { Hunting = value });
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentQueue<Hunter.SignalHit> _hits = new();
+
+    public IReadOnlyList<Hunter.SignalHit> TakeHits()
+    {
+        if (_hits.IsEmpty) return [];
+        var list = new List<Hunter.SignalHit>();
+        while (_hits.TryDequeue(out var hit)) list.Add(hit);
+        return list;
+    }
+
+    public int[] StreamRates
+    {
+        get => Status.StreamRates;
+        set
+        {
+            int[] rates = [.. (value ?? []).Where(k => k > 0).Distinct().Order()];
+            foreach (int kbps in _streams.Keys)
+                if (!rates.Contains(kbps)) _streams.TryRemove(kbps, out _);
+            Set(nameof(StreamRates), rates, s => s with { StreamRates = rates });
+        }
+    }
+
+    // Each stream's MP3 from the helper, the last few seconds of it, for any number of readers. The rings belong to this
+    // side, so a helper that is replaced carries on in the same ring: its readers keep their places across the gap.
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<int, Streaming.Mp3Ring> _streams = new();
+
+    private void KeepStream(int kbps, byte[] mp3)
+    {
+        if (mp3.Length == 0 || kbps <= 0) return;
+        _streams.GetOrAdd(kbps, k => Streaming.Mp3Ring.ForSeconds(k, Streaming.StreamFeed.KeptSeconds)).Add(mp3);
+    }
+
+    public byte[]? ReadStream(int kbps, ref long position) =>
+        _streams.TryGetValue(kbps, out var ring) ? ring.Read(ref position) : null;
+
+    public bool ShapingOn
+    {
+        get => Status.ShapingOn;
+        set => Set(nameof(ShapingOn), value, s => s with { ShapingOn = value });
+    }
+
+    // Only the window sets it, so it is kept here rather than sent back twenty times a second.
+    private SoundShaping _shaping = SoundShaping.Default;
+    public SoundShaping Shaping
+    {
+        get => Volatile.Read(ref _shaping);
+        set
+        {
+            var clean = SoundShaping.Clean(value);
+            Volatile.Write(ref _shaping, clean);
+            Set(nameof(Shaping), clean, s => s);
+        }
+    }
+
+    public double ShapingReductionDb => Status.ShapingReductionDb;
 
     public double ScanHangSeconds
     {

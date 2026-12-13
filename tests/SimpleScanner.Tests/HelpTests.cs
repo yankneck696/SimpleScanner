@@ -17,6 +17,11 @@ public class HelpTests
             help[0].Blocks);
         Assert.Equal([("a ", false), ("bold", true), (" bullet", false)], help[0].Blocks[2].Runs());
         Assert.Equal([new HelpBlock(HelpKind.Paragraph, "last")], help[1].Blocks);
+
+        // A smaller heading, and a bullet under a bullet.
+        var more = Help.Parse("# Three\n### Small\n- top\n  - under it\n- top again");
+        Assert.Equal([new(HelpKind.Heading, "Small"), new(HelpKind.Bullet, "top"), new(HelpKind.SubBullet, "under it"),
+            new(HelpKind.Bullet, "top again")], more[0].Blocks);
     }
 
     [Fact]
@@ -36,6 +41,12 @@ public class HelpTests
         Assert.Contains("CSV", Text("RadioReference"));
         Assert.Contains("application key", Text("RadioReference"));
         Assert.Contains("USB", Text("Several radios"));
+        Assert.All(new[] { "On", "Port", "Password", "Quality", "Listen" }, w => Assert.Contains($"**{w}**", Text("Listening from another device")));
+        Assert.Contains("/radio1", Text("Listening from another device"));
+        Assert.All(new[] { "Add a feed", "Server kind", "Icecast", "Broadcastify", "Server", "Mount", "Password", "Titles", "Remove" },
+            w => Assert.Contains($"**{w}**", Text("Sending to a server")));
+        Assert.Contains("16 kbps", Text("Sending to a server"));
+        Assert.All(new[] { "Sound", "Hard level 12:1", "One knob", "Full controls", "Reduction" }, w => Assert.Contains($"**{w}**", Text("Tuning and listening")));
         // What trunk mode follows, what it does not, and every outcome of a call the Trunk tab shows.
         Assert.All(new[] { "Phase 2", "TDMA", "simulcast", "Hold", "EDACS", "unit to unit" }, w => Assert.Contains(w, Text("Trunk mode")));
         Assert.All(new[] { "heard", "busy", "not ticked", "encrypted", "lost", "no voice codec" }, w => Assert.Contains($"**{w}**", Text("Trunk mode")));

@@ -72,6 +72,9 @@ internal sealed class FakeTrunkReceiver : IReceiver
     public string? AudioDevice { get; set; }
     public double Volume { get; set; }
     public double Pan { get; set; }
+    public bool ShapingOn { get; set; }
+    public SoundShaping Shaping { get; set; } = SoundShaping.Default;
+    public double ShapingReductionDb => 0;
     public double ScanHangSeconds { get; set; }
     public double ScanSkipSeconds { get; set; }
     public double? ResumeSeconds { get; set; }
@@ -122,6 +125,11 @@ internal sealed class FakeTrunkReceiver : IReceiver
     public TrunkStatus? Trunk { get; set; }
 
     public long DroppedBlocks => 0;
+    public bool LogHits { get; set; }
+    public bool Hunting { get; set; }
+    public IReadOnlyList<SimpleScanner.Hunter.SignalHit> TakeHits() => [];
+    public int[] StreamRates { get; set; } = [];
+    public byte[]? ReadStream(int kbps, ref long position) => null;
     public void Dispose() { }
 }
 

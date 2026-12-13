@@ -3,6 +3,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:SimpleScanner.ViewModels"
+        xmlns:local="using:SimpleScanner"
         xmlns:c="using:SimpleScanner.Controls"
         xmlns:v="using:SimpleScanner.Views"
         xmlns:r="using:SimpleScanner.Radio"
@@ -227,6 +228,8 @@
               <TextBlock Grid.Column="2" Text="{Binding Radio.Volume, StringFormat={}{0:0}}" FontSize="12" MinWidth="44" TextAlignment="Right" VerticalAlignment="Center" />
               <Button Grid.Column="3" Classes="seg" Classes.lit="{Binding Radio.IsMuted}" Content="Mute" Command="{Binding Radio.ToggleMuteCommand}" Margin="0" MinWidth="50"
                       ToolTip.Tip="Silence the speaker without touching the volume. Press again for sound." />
+              <Button Grid.Column="4" Classes="seg" Classes.lit="{Binding Radio.ShapingOn}" Content="EQ" Command="{Binding Radio.ToggleShapingCommand}" Margin="0" MinWidth="50"
+                      ToolTip.Tip="The EQ and compressor on this radio's sound, or off. What they do is set on the Sound tab, the same for every radio." />
               <TextBlock Grid.Row="1" Text="Squelch" Classes="label" Classes.off="{Binding !Radio.SquelchOn}" />
               <Slider Grid.Row="1" Grid.Column="1" Minimum="-140" Maximum="-40" Value="{Binding Radio.SquelchDb}"
                       ToolTip.Tip="Squelch level: set the green mark just above the bar's resting level. All the way left is squelch off." />
@@ -509,7 +512,8 @@
       <!-- SEARCH: look through a range for anything active -->
       <TabItem Header="Search">
         <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-          <Border Classes="card" Margin="0,10,0,0" HorizontalAlignment="Left" VerticalAlignment="Top" MaxWidth="760">
+          <StackPanel Spacing="10" Margin="0,10,0,0">
+          <Border Classes="card" HorizontalAlignment="Left" VerticalAlignment="Top" MaxWidth="760">
             <StackPanel Spacing="10">
               <TextBlock Classes="head" Text="SEARCH A RANGE" />
               <WrapPanel ItemSpacing="8" LineSpacing="8">
@@ -531,7 +535,13 @@
                 </StackPanel>
               </WrapPanel>
               <StackPanel Spacing="6">
-                <TextBlock Text="Quick ranges" Classes="label" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <TextBlock Text="Quick ranges" Classes="label" VerticalAlignment="Center" />
+                  <Button Classes="seg" Content="Edit…" Click="OnEditRanges" Margin="0" Padding="8,2"
+                          ToolTip.Tip="Add your own ranges, change or delete these, or put them in another order" />
+                </StackPanel>
+                <TextBlock IsVisible="{Binding !HasSearchRanges}" Classes="label" TextWrapping="Wrap"
+                           Text="No quick ranges: Edit… adds one, from the range in the boxes above." />
                 <ItemsControl ItemsSource="{Binding SearchRanges}">
                   <ItemsControl.ItemsPanel>
                     <ItemsPanelTemplate>
@@ -539,7 +549,7 @@
                     </ItemsPanelTemplate>
                   </ItemsControl.ItemsPanel>
                   <ItemsControl.ItemTemplate>
-                    <DataTemplate x:DataType="vm:SearchRange">
+                    <DataTemplate x:DataType="local:QuickRange">
                       <Button Classes="seg" Margin="0" Content="{Binding Label}"
                               Command="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).SetSearchRangeCommand}"
                               CommandParameter="{Binding}" ToolTip.Tip="Fill in this range; Search starts it" />
@@ -547,8 +557,49 @@
                   </ItemsControl.ItemTemplate>
                 </ItemsControl>
               </StackPanel>
+              <!-- The Signal Hunter's log of what searches find -->
+              <WrapPanel ItemSpacing="8" LineSpacing="6">
+                <CheckBox IsChecked="{Binding LogSearchHits}" Content="Log what it finds" Margin="0"
+                          ToolTip.Tip="Signal Hunter: every frequency the search stops on that is not among your stored channels or trunked systems goes in a log, with the tone, code or digital format heard. A stored frequency heard with a tone or NAC none of its channels has is logged too, marked." />
+                <Button Classes="seg" Content="{Binding HitsText}" Click="OnOpenHuntLog" Margin="0"
+                        ToolTip.Tip="What searches and hunts have found: look it over, tune to it, ignore it, or save it to a group" />
+              </WrapPanel>
             </StackPanel>
           </Border>
+
+          <!-- HUNT: the Signal Hunter's silent hunt through the ranges ticked -->
+          <Border Classes="card" HorizontalAlignment="Left" VerticalAlignment="Top" MaxWidth="760">
+            <StackPanel Spacing="10">
+              <TextBlock Classes="head" Text="SIGNAL HUNTER" />
+              <TextBlock Classes="label" TextWrapping="Wrap"
+                         Text="A silent hunt: it stops on each signal only long enough to tell what it is (its tone, code or digital format), logs it and moves on, coming back to it later. Your stored frequencies without a tone are passed by." />
+              <StackPanel Spacing="6">
+                <TextBlock Text="Hunt in" Classes="label" />
+                <ItemsControl ItemsSource="{Binding HuntRanges}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <WrapPanel ItemSpacing="6" LineSpacing="6" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="vm:HuntRangeChoice">
+                      <Button Classes="seg" Classes.lit="{Binding IsOn}" Margin="0" Content="{Binding Range.Label}"
+                              Command="{Binding ToggleCommand}" ToolTip.Tip="Hunt in this range, or not: several can be ticked" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock Text="{Binding HuntPlanText}" Classes="label" TextWrapping="Wrap" />
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" Spacing="6">
+                <Button Classes="seg big" Classes.lit="{Binding Radio.IsHunting}" Content="{Binding Radio.HuntText}" Command="{Binding ToggleHuntCommand}"
+                        MinWidth="104" FontWeight="SemiBold"
+                        ToolTip.Tip="Hunt with the radio selected, or stop its hunt. Each radio hunts on its own: one can hunt while another scans. Multi Monitor rests while it hunts." />
+                <Button Classes="seg big" Content="{Binding HitsText}" Click="OnOpenHuntLog"
+                        ToolTip.Tip="What searches and hunts have found" />
+              </StackPanel>
+            </StackPanel>
+          </Border>
+          </StackPanel>
         </ScrollViewer>
       </TabItem>
 
@@ -837,40 +888,133 @@
                 </Grid>
               </StackPanel>
             </Border>
-            <Border Classes="card" IsVisible="{Binding ShownIsHere}">
-              <StackPanel Spacing="10">
-                <TextBlock Classes="head" Text="EASIER LISTENING" />
-                <Grid ColumnDefinitions="104,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12">
-                  <TextBlock Text="Leveller" Classes="label" />
-                  <ListBox Grid.Column="1" Classes="segs" ItemsSource="{x:Static vm:RadioViewModel.Levellers}" SelectedItem="{Binding Radio.Leveller}"
-                           ToolTip.Tip="Brings every call to about the same loudness, so a quiet handheld is as easy to hear as the dispatcher. Light evens out a little; Strong makes them all alike. It does not lift noise between calls." />
-                  <TextBlock Grid.Row="1" Text="Tone" Classes="label" />
-                  <ListBox Grid.Row="1" Grid.Column="1" Classes="segs" ItemsSource="{x:Static vm:RadioViewModel.Tones}" SelectedItem="{Binding Radio.Tone}"
-                           ToolTip.Tip="Flat: as received. Voice clarity: less boom, more of the part of speech that makes words clear. Less hiss: softer top, for weak analogue signals. Moving a slider below makes it Custom." />
-                  <TextBlock Grid.Row="2" Text="Low (boom)" Classes="label" />
-                  <StackPanel Grid.Row="2" Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                    <Slider Minimum="-12" Maximum="12" Value="{Binding Radio.EqLowDb}" Width="180" TickFrequency="1" IsSnapToTickEnabled="True"
-                            SmallChange="1" LargeChange="3" ToolTip.Tip="Below about 250 Hz: boom, rumble and hum." />
-                    <TextBlock Text="{Binding Radio.EqLowText}" Classes="label" VerticalAlignment="Center" MinWidth="44" />
-                  </StackPanel>
-                  <TextBlock Grid.Row="3" Text="Mid (speech)" Classes="label" />
-                  <StackPanel Grid.Row="3" Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                    <Slider Minimum="-12" Maximum="12" Value="{Binding Radio.EqMidDb}" Width="180" TickFrequency="1" IsSnapToTickEnabled="True"
-                            SmallChange="1" LargeChange="3" ToolTip.Tip="Around 2 kHz: where words are understood. Up for clearer speech." />
-                    <TextBlock Text="{Binding Radio.EqMidText}" Classes="label" VerticalAlignment="Center" MinWidth="44" />
-                  </StackPanel>
-                  <TextBlock Grid.Row="4" Text="High (hiss)" Classes="label" />
-                  <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Spacing="8">
-                    <Slider Minimum="-12" Maximum="12" Value="{Binding Radio.EqHighDb}" Width="180" TickFrequency="1" IsSnapToTickEnabled="True"
-                            SmallChange="1" LargeChange="3" ToolTip.Tip="Above about 3.5 kHz: hiss and sharpness. Down to soften a noisy signal." />
-                    <TextBlock Text="{Binding Radio.EqHighText}" Classes="label" VerticalAlignment="Center" MinWidth="44" />
-                  </StackPanel>
-                </Grid>
-                <TextBlock Classes="label" TextWrapping="Wrap" FontSize="11"
-                           Text="For this radio. What you hear here is what the phone stream and TCI programs get too." />
+                      </c:CardColumns>
+        </ScrollViewer>
+      </TabItem>
+
+      <!-- SOUND: the EQ and compressor, the same for every radio; each radio switches them on with EQ on the Audio card -->
+      <TabItem x:Name="SoundTab" Header="Sound">
+        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="0,10,0,0" Spacing="10" DataContext="{Binding Sound}">
+            <!-- Presets, and whether the radio selected has it on -->
+            <Border Classes="card">
+              <StackPanel Spacing="8">
+                <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4">
+                  <TextBlock Classes="head" Text="PRESETS" VerticalAlignment="Center" Margin="0,0,8,0" />
+                  <Button Classes="seg" Content="Flat" Command="{Binding FlatCommand}" Margin="0"
+                          ToolTip.Tip="Every EQ band off: the sound as it comes. The compressor is left as it is." />
+                  <Button Classes="seg" Content="Speech clarity" Command="{Binding SpeechClarityCommand}" Margin="0"
+                          ToolTip.Tip="Cut below 250 Hz (CTCSS tones and rumble), a little less boom around 450 Hz and a lift at 2.5 kHz for the consonants. The compressor is left as it is." />
+                  <Button Classes="seg" Content="Cut hiss" Command="{Binding CutHissCommand}" Margin="0"
+                          ToolTip.Tip="Cut above 3.2 kHz, where a weak FM signal is mostly hiss, and below 200 Hz. The compressor is left as it is." />
+                  <Button Classes="seg" Content="Hard level 12:1" Command="{Binding HardLevelCommand}" Margin="0"
+                          ToolTip.Tip="EQ and compressor together: PL tones cut, a dip in the low middle, a lift at 2.75 kHz, and a hard 13:1 compressor that brings quiet digital voice, loud squelch tails and tone bursts to one level." />
+                </WrapPanel>
+                <TextBlock Text="{Binding RadioNote}" Classes="label" FontSize="11" TextWrapping="Wrap" />
               </StackPanel>
             </Border>
-          </c:CardColumns>
+
+            <!-- The EQ -->
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <DockPanel>
+                  <CheckBox DockPanel.Dock="Left" Classes="switch" IsChecked="{Binding EqOn}" VerticalAlignment="Center" Margin="0,0,10,0"
+                            ToolTip.Tip="The EQ in use, or left out (the compressor works without it)" />
+                  <TextBlock Classes="head" Text="EQ" VerticalAlignment="Center" />
+                </DockPanel>
+                <c:EqCurve Shaping="{Binding Shaping}" Height="150" />
+                <Grid ColumnDefinitions="96,*">
+                  <!-- Each label as tall as its row of boxes, so that they line up -->
+                  <StackPanel Spacing="6">
+                    <Border Height="18" />
+                    <Border Height="22"><TextBlock Text="On" Classes="label" VerticalAlignment="Center" /></Border>
+                    <Border Height="28"><TextBlock Text="Type" Classes="label" VerticalAlignment="Center" /></Border>
+                    <Border Height="26"><TextBlock Text="Frequency (Hz)" Classes="label" VerticalAlignment="Center" /></Border>
+                    <Border Height="26"><TextBlock Text="Gain (dB)" Classes="label" VerticalAlignment="Center" /></Border>
+                    <Border Height="26"><TextBlock Text="Q" Classes="label" VerticalAlignment="Center" /></Border>
+                  </StackPanel>
+                  <ItemsControl Grid.Column="1" ItemsSource="{Binding Bands}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate>
+                        <UniformGrid Rows="1" />
+                      </ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate x:DataType="vm:EqBandViewModel">
+                        <StackPanel Spacing="6" Margin="3,0">
+                          <TextBlock Text="{Binding Name}" Foreground="{Binding Colour}" FontWeight="SemiBold" FontSize="12" Height="18" HorizontalAlignment="Center" />
+                          <CheckBox IsChecked="{Binding On}" HorizontalAlignment="Center" Height="22" ToolTip.Tip="This band in use" />
+                          <ComboBox ItemsSource="{x:Static vm:EqBandViewModel.Types}" SelectedItem="{Binding Type}" HorizontalAlignment="Stretch" Height="28"
+                                    ToolTip.Tip="Bell: lift or cut around the frequency. Shelf: lift or cut everything below (low) or above (high) it. Cut: take out everything below (low cut) or above (high cut) it, 12 dB an octave." />
+                          <NumericUpDown Value="{Binding Hz}" Minimum="{Binding MinHz}" Maximum="{Binding MaxHz}" Increment="10" FormatString="0"
+                                         ShowButtonSpinner="False" TextAlignment="Center" ToolTip.Tip="The band's frequency, Hz" />
+                          <NumericUpDown Value="{Binding GainDb}" Minimum="{Binding MinGain}" Maximum="{Binding MaxGain}" Increment="0.5" FormatString="0.0#"
+                                         ShowButtonSpinner="False" TextAlignment="Center" IsEnabled="{Binding HasGain}"
+                                         ToolTip.Tip="How much a bell or shelf lifts (+) or cuts (−), dB. A cut has none." />
+                          <NumericUpDown Value="{Binding Q}" Minimum="{Binding MinQ}" Maximum="{Binding MaxQ}" Increment="0.1" FormatString="0.0#"
+                                         ShowButtonSpinner="False" TextAlignment="Center"
+                                         ToolTip.Tip="How narrow the band is: higher is narrower. For a shelf or cut, 0.71 is the smooth one; higher gives a bump at the corner." />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </Grid>
+              </StackPanel>
+            </Border>
+
+            <!-- The compressor -->
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <DockPanel>
+                  <CheckBox DockPanel.Dock="Left" Classes="switch" IsChecked="{Binding CompressorOn}" VerticalAlignment="Center" Margin="0,0,10,0"
+                            ToolTip.Tip="The compressor in use, or left out (the EQ works without it)" />
+                  <TextBlock Classes="head" Text="COMPRESSOR" VerticalAlignment="Center" />
+                  <StackPanel Orientation="Horizontal" Spacing="0" HorizontalAlignment="Right">
+                    <Button Classes="seg" Classes.lit="{Binding OneKnob}" Content="One knob" Margin="0" Command="{Binding UseKnobCommand}"
+                            ToolTip.Tip="One knob sets threshold, ratio, timing and make-up together, from no change to firm levelling" />
+                    <Button Classes="seg" Classes.lit="{Binding Full}" Content="Full controls" Margin="0" Command="{Binding UseFullCommand}"
+                            ToolTip.Tip="Threshold, ratio, attack, release and make-up gain, each set on its own" />
+                  </StackPanel>
+                </DockPanel>
+                <Grid ColumnDefinitions="96,*,70" RowDefinitions="Auto,Auto" ColumnSpacing="10" RowSpacing="4" IsVisible="{Binding OneKnob}">
+                  <TextBlock Text="Amount" Classes="label" VerticalAlignment="Center" />
+                  <Slider Grid.Column="1" Minimum="0" Maximum="100" Value="{Binding Amount}"
+                          ToolTip.Tip="0% changes nothing; further up, louder passages are brought down nearer the quiet ones, and the whole made up again" />
+                  <TextBlock Grid.Column="2" Text="{Binding AmountText}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                  <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding KnobText}" Classes="label" FontSize="11" />
+                </Grid>
+                <Grid ColumnDefinitions="96,*,70" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="10" RowSpacing="6" IsVisible="{Binding Full}">
+                  <TextBlock Text="Threshold" Classes="label" VerticalAlignment="Center" />
+                  <Slider Grid.Column="1" Minimum="{Binding MinThreshold}" Maximum="{Binding MaxThreshold}" Value="{Binding ThresholdDb}" SmallChange="0.1"
+                          ToolTip.Tip="Above this level the sound is turned down, by the ratio" />
+                  <TextBlock Grid.Column="2" Text="{Binding ThresholdText}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                  <TextBlock Grid.Row="1" Text="Ratio" Classes="label" VerticalAlignment="Center" />
+                  <Slider Grid.Row="1" Grid.Column="1" Minimum="{Binding MinRatio}" Maximum="{Binding MaxRatio}" Value="{Binding Ratio}" SmallChange="0.1"
+                          ToolTip.Tip="How hard: at 4:1, 4 dB more going in above the threshold is 1 dB more coming out" />
+                  <TextBlock Grid.Row="1" Grid.Column="2" Text="{Binding RatioText}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                  <TextBlock Grid.Row="2" Text="Attack" Classes="label" VerticalAlignment="Center" />
+                  <Slider Grid.Row="2" Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding AttackPosition}"
+                          ToolTip.Tip="How quickly it turns a louder sound down" />
+                  <TextBlock Grid.Row="2" Grid.Column="2" Text="{Binding AttackText}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                  <TextBlock Grid.Row="3" Text="Release" Classes="label" VerticalAlignment="Center" />
+                  <Slider Grid.Row="3" Grid.Column="1" Minimum="0" Maximum="1" Value="{Binding ReleasePosition}"
+                          ToolTip.Tip="How slowly it lets the sound back up afterwards" />
+                  <TextBlock Grid.Row="3" Grid.Column="2" Text="{Binding ReleaseText}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                  <TextBlock Grid.Row="4" Text="Make-up" Classes="label" VerticalAlignment="Center" />
+                  <Slider Grid.Row="4" Grid.Column="1" Minimum="0" Maximum="{Binding MaxMakeup}" Value="{Binding MakeupDb}" SmallChange="0.1"
+                          ToolTip.Tip="Gain after the compressor, to bring what it turned down back up" />
+                  <TextBlock Grid.Row="4" Grid.Column="2" Text="{Binding MakeupText}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+                <Grid ColumnDefinitions="96,*,70" ColumnSpacing="10">
+                  <TextBlock Text="Reduction" Classes="label" VerticalAlignment="Center" />
+                  <c:LevelBar Grid.Column="1" Height="10" Minimum="0" Maximum="30" Value="{Binding ReductionShown}" ShowMarker="False"
+                              Fill="{DynamicResource LcdText}" Track="{DynamicResource LcdBorder}" VerticalAlignment="Center"
+                              ToolTip.Tip="How far the compressor is turning the radio selected down now" />
+                  <TextBlock Grid.Column="2" Text="{Binding ReductionText}" FontSize="12" TextAlignment="Right" VerticalAlignment="Center" />
+                </Grid>
+              </StackPanel>
+            </Border>
+          </StackPanel>
         </ScrollViewer>
       </TabItem>
 
@@ -920,13 +1064,127 @@
             </Border>
             <Border Classes="card" VerticalAlignment="Top">
               <StackPanel Spacing="10">
-                <TextBlock Classes="head" Text="STREAM" />
-                <CheckBox Classes="switch" IsChecked="{Binding StreamOn}" Content="Stream the sound to phones and tablets on the home network"
-                          ToolTip.Tip="Every radio's sound, as it plays here (left and right too), for a web browser on your home network: open the address shown and press Play." />
-                <TextBlock Text="{Binding StreamText}" TextWrapping="Wrap" FontWeight="SemiBold"
-                           IsVisible="{Binding StreamText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                <TextBlock Classes="label" TextWrapping="Wrap" FontSize="11"
-                           Text="No password: anyone on your home network with the address can listen while this is on. The first time, Windows asks whether to let SimpleScanner through its firewall: allow it on private networks. On mobile data, choose Data saver on the page (about 48 kbit/s while something is heard, next to nothing while it is quiet), or use the Android app. Away from home, use a VPN such as Tailscale rather than opening the port." />
+                <TextBlock Classes="head" Text="LISTEN FROM ANOTHER DEVICE" />
+                <TextBlock Classes="label" TextWrapping="Wrap"
+                           Text="Each radio's sound as a stream, with what it is receiving, on a web page for a phone or another computer on your network, or in a player such as VLC." />
+                <Grid ColumnDefinitions="104,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12">
+                  <TextBlock Text="Stream server" Classes="label" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                    <Button Classes="seg" Classes.lit="{Binding StreamServerOn}" Content="On" Margin="0" Command="{Binding SetStreamServerCommand}" CommandParameter="True"
+                            ToolTip.Tip="Serve the radios' sound on this computer's network addresses" />
+                    <Button Classes="seg" Classes.lit="{Binding !StreamServerOn}" Content="Off" Margin="0" Command="{Binding SetStreamServerCommand}" CommandParameter="False" />
+                  </StackPanel>
+                  <TextBlock Grid.Row="1" Text="Port" Classes="label" />
+                  <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding StreamPort}" Width="90" MaxLength="5" HorizontalAlignment="Left"
+                           ToolTip.Tip="The TCP port the page and the streams are served on. 8090 unless another program uses it." />
+                  <TextBlock Grid.Row="2" Text="Password" Classes="label" />
+                  <TextBox Grid.Row="2" Grid.Column="1" Text="{Binding StreamPassword}" PasswordChar="•" PlaceholderText="None" Width="220" HorizontalAlignment="Left"
+                           ToolTip.Tip="Asked for by the page and the players (any user name). Empty: anyone on your network can listen. Kept in the system's password store." />
+                  <TextBlock Grid.Row="3" Text="Quality" Classes="label" />
+                  <ListBox Grid.Row="3" Grid.Column="1" Classes="segs" ItemsSource="{Binding StreamBitrates}" SelectedItem="{Binding SelectedStreamBitrate}"
+                           ToolTip.Tip="The stream's bitrate, mono at 22 kHz. 32 kbps is clear speech; 16 uses least data (about 7 MB an hour for each listener)" />
+                </Grid>
+                <TextBlock Text="{Binding StreamStatusText}" Classes="label" TextWrapping="Wrap" IsVisible="{Binding !StreamTrouble}" />
+                <TextBlock Text="{Binding StreamStatusText}" Foreground="{DynamicResource WarnText}" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding StreamTrouble}" />
+                <ItemsControl ItemsSource="{Binding StreamAddresses}">
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="x:String">
+                      <SelectableTextBlock Text="{Binding}" FontWeight="SemiBold" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <StackPanel Orientation="Horizontal" Spacing="10" IsVisible="{Binding StreamRunning}">
+                  <Button Classes="seg" Content="Open the page" Margin="0" Command="{Binding OpenStreamPageCommand}"
+                          ToolTip.Tip="Open the stream page in this computer's browser" />
+                  <TextBlock Text="{Binding EncoderText}" Classes="label" VerticalAlignment="Center" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <Border Classes="card" VerticalAlignment="Top">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="head" Text="SEND TO A SERVER" />
+                <TextBlock Classes="label" TextWrapping="Wrap"
+                           Text="Send a radio to an Icecast server, or to your Broadcastify feed, for listening from anywhere. A feed keeps sending, silence and all, while it is on." />
+                <ListBox ItemsSource="{Binding Feeds}" SelectedItem="{Binding SelectedFeed}" IsVisible="{Binding HasFeeds}" MaxHeight="150">
+                  <ListBox.ItemTemplate>
+                    <DataTemplate x:DataType="vm:FeedViewModel">
+                      <StackPanel Spacing="1">
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{DynamicResource WarnText}" IsVisible="{Binding Trouble}" />
+                          <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="LimeGreen" IsVisible="{Binding OnAir}" />
+                          <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                        <TextBlock Text="{Binding StatusText}" Classes="label" TextTrimming="CharacterEllipsis" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ListBox.ItemTemplate>
+                </ListBox>
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <Button Classes="seg" Content="Add a feed" Margin="0" Command="{Binding AddFeedCommand}"
+                          ToolTip.Tip="A new feed, off until it is filled in" />
+                  <Button Classes="seg" Content="Remove" Margin="0" Command="{Binding RemoveFeedCommand}" IsVisible="{Binding HasFeeds}"
+                          ToolTip.Tip="Stop the feed picked above and forget it, and its password" />
+                </StackPanel>
+                <StackPanel DataContext="{Binding SelectedFeed}" x:DataType="vm:FeedViewModel" Spacing="12" IsVisible="{Binding $parent[Window].((vm:MainViewModel)DataContext).HasFeeds}">
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Feed" Classes="label" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                      <Button Classes="seg" Classes.lit="{Binding On}" Content="On" Margin="0" Command="{Binding SetOnCommand}" CommandParameter="True"
+                              ToolTip.Tip="Connect and send; connects again by itself after a failure" />
+                      <Button Classes="seg" Classes.lit="{Binding !On}" Content="Off" Margin="0" Command="{Binding SetOnCommand}" CommandParameter="False" />
+                    </StackPanel>
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Server kind" Classes="label" />
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                      <Button Classes="seg" Classes.lit="{Binding IsIcecast}" Content="Icecast" Margin="0" Command="{Binding SetKindCommand}" CommandParameter="Icecast"
+                              ToolTip.Tip="Any Icecast server: your own, or one you were given a mount on" />
+                      <Button Classes="seg" Classes.lit="{Binding Broadcastify}" Content="Broadcastify" Margin="0" Command="{Binding SetKindCommand}" CommandParameter="Broadcastify"
+                              ToolTip.Tip="An approved Broadcastify feed: the port, user name and format are Broadcastify's" />
+                    </StackPanel>
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Radio" Classes="label" />
+                    <ListBox Grid.Column="1" Classes="segs" ItemsSource="{Binding Radios}" SelectedItem="{Binding SelectedRadio}"
+                             ToolTip.Tip="The radio sent: its sound after the EQ and compressor, before its volume" />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Server" Classes="label" />
+                    <TextBox Grid.Column="1" Text="{Binding Host}" Width="260" HorizontalAlignment="Left" PlaceholderText="audio9.broadcastify.com, or icecast.example.org"
+                             ToolTip.Tip="The server's name or address. For Broadcastify, the Server in your feed's technical details." />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding IsIcecast}">
+                    <TextBlock Text="Port" Classes="label" IsVisible="{Binding IsIcecast}" />
+                    <TextBox Grid.Column="1" Text="{Binding Port}" Width="90" MaxLength="5" HorizontalAlignment="Left" IsVisible="{Binding IsIcecast}"
+                             ToolTip.Tip="The server's port: Icecast's own is 8000" />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Mount" Classes="label" />
+                    <TextBox Grid.Column="1" Text="{Binding Mount}" Width="260" HorizontalAlignment="Left"
+                             ToolTip.Tip="The mount on the server, such as /scanner. For Broadcastify, the Mount in your feed's technical details." />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12" IsVisible="{Binding IsIcecast}">
+                    <TextBlock Text="User name" Classes="label" IsVisible="{Binding IsIcecast}" />
+                    <TextBox Grid.Column="1" Text="{Binding User}" Width="160" HorizontalAlignment="Left" IsVisible="{Binding IsIcecast}"
+                             ToolTip.Tip="The source's user name: source, unless the server's owner gave another" />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Password" Classes="label" />
+                    <TextBox Grid.Column="1" Text="{Binding Password}" PasswordChar="•" Width="220" HorizontalAlignment="Left"
+                             ToolTip.Tip="The source password for the mount (for Broadcastify, the Password in your feed's technical details). Kept in the system's password store." />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Quality" Classes="label" />
+                    <ListBox Grid.Column="1" Classes="segs" ItemsSource="{Binding Bitrates}" SelectedItem="{Binding SelectedBitrate}" IsVisible="{Binding IsIcecast}"
+                             ToolTip.Tip="The feed's bitrate, mono at 22 kHz. 32 kbps is clear speech; 16 uses least data" />
+                    <TextBlock Grid.Column="1" Classes="label" Text="16 kbps mono, 22 kHz: Broadcastify's format" IsVisible="{Binding Broadcastify}" VerticalAlignment="Center" />
+                  </Grid>
+                  <Grid ColumnDefinitions="104,*" ColumnSpacing="12">
+                    <TextBlock Text="Titles" Classes="label" />
+                    <CheckBox Grid.Column="1" IsChecked="{Binding Titles}" Content="Send what the display says as the stream's title" Margin="0"
+                              ToolTip.Tip="Channel · agency · frequency, or talkgroup · system: sent to the server when it changes, at most every few seconds" />
+                  </Grid>
+                </StackPanel>
               </StackPanel>
             </Border>
             <Border Classes="card" VerticalAlignment="Top">

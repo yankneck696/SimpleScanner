@@ -28,12 +28,8 @@ public sealed class RadioSettings
     public double Volume { get; set; } = 0.5;
     /// <summary>Where this radio's sound sits between the left (-1) and the right (1) speaker.</summary>
     public double Pan { get; set; }
-    /// <summary>The leveller: Off, Light, Medium or Strong.</summary>
-    public string Leveller { get; set; } = "Off";
-    /// <summary>The tone control, in dB: low (boom), mid (speech), high (hiss).</summary>
-    public double EqLowDb { get; set; }
-    public double EqMidDb { get; set; }
-    public double EqHighDb { get; set; }
+    /// <summary>The EQ and compressor on this radio's sound (what they do is <see cref="Settings.Shaping"/>, for every radio).</summary>
+    public bool ShapingOn { get; set; }
     public double FrequencyHz { get; set; } = 162_400_000;
     public bool AutoMode { get; set; } = true;
     public Mode Mode { get; set; } = Mode.Nfm;
@@ -107,10 +103,6 @@ public sealed class Settings
     /// <summary>Network addresses of PlutoSDRs (a PlutoSky R2 or Pluto+ on Ethernet, say), host names or IP addresses.
     /// Those that answer are offered with the radios on USB.</summary>
     public List<string>? PlutoAddresses { get; set; } = [];
-    /// <summary>The sound streamed to the home network, for a phone's browser (see Remote.StreamServer).</summary>
-    public bool StreamOn { get; set; }
-    /// <summary>The port it is streamed on.</summary>
-    public int StreamPort { get; set; } = Remote.StreamServer.DefaultPort;
     /// <summary>The TCI server, for loggers and other radio programs (see Remote.TciServer).</summary>
     public bool TciOn { get; set; }
     /// <summary>The port it listens on.</summary>
@@ -170,6 +162,30 @@ public sealed class Settings
     public RrPlace? RadioReference { get; set; }
     public double SearchFromMHz { get; set; } = 144;
     public double SearchToMHz { get; set; } = 148;
+    /// <summary>The Search tab's quick ranges, in the user's order; null (never set) is <see cref="QuickRange.Defaults"/>.
+    /// Made good on loading (see <see cref="QuickRange.Clean"/>).</summary>
+    public List<QuickRange>? SearchRanges { get; set; }
+    /// <summary>The Signal Hunter: what a search stops on and is not stored goes in its log.</summary>
+    public bool HuntLogSearch { get; set; } = true;
+    /// <summary>The Signal Hunter: the quick ranges (by name) a hunt goes through.</summary>
+    public List<string>? HuntRanges { get; set; }
+    /// <summary>The Signal Hunter: the counties (RadioReference's numbers) its fill-in fetches, besides the home county.</summary>
+    public List<int>? HuntRrCounties { get; set; }
+    /// <summary>The Signal Hunter: the most requests one fill-in from RadioReference makes.</summary>
+    public int HuntRrLimit { get; set; } = 200;
+    /// <summary>The EQ and compressor, the same for every radio; null is the default.</summary>
+    public SoundShaping? Shaping { get; set; }
+    /// <summary>The built-in stream server: the radios' sound for listening from another device on the network. Off for new users.</summary>
+    public bool StreamServerOn { get; set; }
+    /// <summary>The stream server's TCP port. Its password is not kept here: see <see cref="RadioReference.RrLogins.ForStream"/>.</summary>
+    public int StreamPort { get; set; } = Streaming.StreamServer.DefaultPort;
+    /// <summary>A stream password was kept: if it cannot be read back, the server stays off rather than run open.</summary>
+    public bool StreamPasswordSet { get; set; }
+    /// <summary>Each radio's stream bitrate (kbit/s), one of <see cref="Streaming.Mp3Encoder.Bitrates"/>.</summary>
+    public int StreamKbps { get; set; } = DefaultStreamKbps;
+    public const int DefaultStreamKbps = 32;
+    /// <summary>The feeds: radios sent to Icecast servers and Broadcastify, in the order the user added them.</summary>
+    public List<Streaming.FeedSettings> Feeds { get; set; } = [];
 
     /// <summary>The one-radio fields as a radio's settings.</summary>
     public RadioSettings Flat() => new()
@@ -209,6 +225,11 @@ public sealed class Settings
         Radios ??= [];
         GroupRadio ??= [];
         if (Radios.Count == 0 && RadioSerial is { Length: > 0 } serial) Radios[serial] = Flat();
+        SearchRanges = QuickRange.Clean(SearchRanges);
+        Shaping = SoundShaping.Clean(Shaping);
+        if (StreamPort is < 1 or > 65535) StreamPort = Streaming.StreamServer.DefaultPort;
+        if (!Streaming.Mp3Encoder.Bitrates.Contains(StreamKbps)) StreamKbps = DefaultStreamKbps;
+        Feeds = Streaming.FeedSettings.Clean(Feeds);
     }
 
     private static string FilePath => Path.Combine(AppFiles.Folder, "settings.json");
