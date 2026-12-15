@@ -309,13 +309,10 @@ public sealed unsafe class LimeSdrSource : IIqSource
         _activeStep = _autoGain && _stepFor.TryGetValue(Key(centerHz), out int s) ? Math.Max(s, _gainStep) : _gainStep;
         WriteGain(_activeStep);
         // The DC offset and I/Q balance, measured once here (it takes a moment; a failure is said, not fatal).
-        if (LimeNative.Calibrate(_dev, LimeNative.Rx, (nuint)_channel, Math.Max(sampleRate, 5e6), 0) != 0)
-            Log($"calibration failed ({LimeNative.LastError()}); carrying on without it");
-        // The calibration runs on the chip's own microcontroller, which switches the input to a loopback and sets its
-        // own gains; LimeSuite does not read all of them back. The input and the gain chosen, set again.
-        SelectAntenna();
-        _ = LimeNative.SetGaindB(_dev, LimeNative.Rx, (nuint)_channel, (uint)GainOfStep(_activeStep));
-        Log($"after calibration at {centerHz / 1e6:0.####} MHz: {ReadBack()}");
+        // No DC and I/Q calibration: LimeSuite's runs on the chip's microcontroller through a loopback, and a LimeSDR-USB
+        // calibrated so received only its own noise. The channels are held well off the centre, where the DC offset is
+        // not, and the image left uncalibrated is far below a signal (as in SDR++ and gqrx, which do not calibrate).
+        Log($"set up at {centerHz / 1e6:0.####} MHz: {ReadBack()}");
 
         _stream = (LimeNative.Stream*)NativeMemory.AllocZeroed((nuint)sizeof(LimeNative.Stream));
         _stream->IsTx = 0;

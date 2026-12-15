@@ -662,7 +662,6 @@ The LimeSDR-USB (and the other radios LimeSuite drives with the LMS7002M chip, s
 - **Antenna** chooses the socket, by the name printed beside it: every receive input of both channels. On the LimeSDR-USB: **RX1_L** or **RX2_L** (the low-band input, to begin with RX1_L: the scanner bands, up to about 2 GHz), **RX1_H** or **RX2_H** (above 1.5 GHz), **RX1_W** or **RX2_W** (wideband, less sensitive). Moving between RX1 and RX2 restarts the radio for a moment; within one channel it switches at once. A LimeSDR Mini has fewer.
 - **Tuning range** is what LimeSuite says (about 30 MHz to 3.8 GHz on the LimeSDR-USB, lower with LimeSuite's own help). A channel outside it is silent.
 - **Gain** is LimeSuite's receive gain, 73 dB down to 1 dB in 3 dB steps; auto gain keeps the level below overload and never uses more gain than the step set. **PPM** corrects its reference. There is no bias tee. Signal levels are not calibrated: use **Level offset** to match.
-- At each start it measures its own DC offset and I/Q balance, which takes a moment.
 
 ## Antennas
 
