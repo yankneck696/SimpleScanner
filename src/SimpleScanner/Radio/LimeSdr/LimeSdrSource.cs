@@ -231,7 +231,7 @@ public sealed unsafe class LimeSdrSource : IIqSource
                 {
                     string folder = AppFiles.Folder;
                     _capture = new FileStream(Path.Combine(folder, "lime-capture.cf32"), FileMode.Create, FileAccess.Write);
-                    _captureSkip = (long)(0.5 * sampleRate);
+                    _captureSkip = (long)(3 * sampleRate);
                     _captureLeft = (long)sampleRate;
                     File.WriteAllText(Path.Combine(folder, "lime-capture.txt"),
                         $"center_hz={centerHz:R}\nrate={sampleRate:R}\nantenna={_antenna}\nchannel={_channel}\ngain_db={GainOfStep(_activeStep)}\nformat=cf32 (float I, float Q)\n");
@@ -311,7 +311,11 @@ public sealed unsafe class LimeSdrSource : IIqSource
         // The DC offset and I/Q balance, measured once here (it takes a moment; a failure is said, not fatal).
         if (LimeNative.Calibrate(_dev, LimeNative.Rx, (nuint)_channel, Math.Max(sampleRate, 5e6), 0) != 0)
             Log($"calibration failed ({LimeNative.LastError()}); carrying on without it");
-        else Log($"calibrated at {centerHz / 1e6:0.####} MHz, gain {GainOfStep(_activeStep)} dB");
+        // The calibration runs on the chip's own microcontroller, which switches the input to a loopback and sets its
+        // own gains; LimeSuite does not read all of them back. The input and the gain chosen, set again.
+        SelectAntenna();
+        _ = LimeNative.SetGaindB(_dev, LimeNative.Rx, (nuint)_channel, (uint)GainOfStep(_activeStep));
+        Log($"after calibration at {centerHz / 1e6:0.####} MHz: {ReadBack()}");
 
         _stream = (LimeNative.Stream*)NativeMemory.AllocZeroed((nuint)sizeof(LimeNative.Stream));
         _stream->IsTx = 0;
@@ -322,6 +326,16 @@ public sealed unsafe class LimeSdrSource : IIqSource
         _stream->LinkFmt = 0;
         Check(LimeNative.SetupStream(_dev, _stream), "set up its stream");
         Check(LimeNative.StartStream(_stream), "start its stream");
+    }
+
+    // What the chip says now: the input (LimeSuite's name for it, and ours) and the gain.
+    private string ReadBack()
+    {
+        int index = LimeNative.GetAntenna(_dev, LimeNative.Rx, (nuint)_channel);
+        string name = _ports.FirstOrDefault(p => p.Channel == _channel && p.Index == index)?.Name ?? "?";
+        uint gain = 0;
+        string gainText = LimeNative.GetGaindB(_dev, LimeNative.Rx, (nuint)_channel, &gain) == 0 ? $"{gain} dB" : "unknown";
+        return $"input {index} ({name}, wanted {_antenna}), gain {gainText} (wanted {GainOfStep(_activeStep)} dB), RX{_channel + 1}";
     }
 
     private void SelectAntenna()
@@ -570,7 +584,7 @@ public sealed unsafe class LimeSdrSource : IIqSource
                 + $"dropped packets {_droppedPackets}, retunes {_retunes} ({_refused} refused), "
                 + $"{(_retunes > _refused ? _retuneMsSum / (_retunes - _refused) : 0):0.#} ms and "
                 + $"{(_retunes > 0 ? Interlocked.Exchange(ref _droppedAfterRetune, 0) / _retunes : 0)} samples set aside each, gain {GainOfStep(_activeStep)} dB, "
-                + $"largest sample {peak:0.0000}"
+                + $"largest sample {peak:0.0000}; {ReadBack()}"
                 + (_overloaded ? ", overloaded" : ""));
         _overruns = _underruns = _droppedPackets = 0;
         _retunes = _refused = 0;

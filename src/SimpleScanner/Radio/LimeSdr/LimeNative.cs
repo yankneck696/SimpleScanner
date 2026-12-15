@@ -62,6 +62,8 @@ internal static unsafe class LimeNative
     public static delegate* unmanaged[Cdecl]<nint, byte, Range*, int> GetLOFrequencyRange;
     public static delegate* unmanaged[Cdecl]<nint, byte, nuint, byte*, int> GetAntennaList;
     public static delegate* unmanaged[Cdecl]<nint, byte, nuint, nuint, int> SetAntenna;
+    public static delegate* unmanaged[Cdecl]<nint, byte, nuint, int> GetAntenna;
+    public static delegate* unmanaged[Cdecl]<nint, byte, nuint, uint*, int> GetGaindB;
     public static delegate* unmanaged[Cdecl]<nint, byte, nuint, uint, int> SetGaindB;
     public static delegate* unmanaged[Cdecl]<nint, byte, nuint, double, int> SetLPFBW;
     public static delegate* unmanaged[Cdecl]<nint, byte, nuint, double, uint, int> Calibrate;
@@ -116,6 +118,8 @@ internal static unsafe class LimeNative
             GetLOFrequencyRange = (delegate* unmanaged[Cdecl]<nint, byte, Range*, int>)F("LMS_GetLOFrequencyRange");
             GetAntennaList = (delegate* unmanaged[Cdecl]<nint, byte, nuint, byte*, int>)F("LMS_GetAntennaList");
             SetAntenna = (delegate* unmanaged[Cdecl]<nint, byte, nuint, nuint, int>)F("LMS_SetAntenna");
+            GetAntenna = (delegate* unmanaged[Cdecl]<nint, byte, nuint, int>)F("LMS_GetAntenna");
+            GetGaindB = (delegate* unmanaged[Cdecl]<nint, byte, nuint, uint*, int>)F("LMS_GetGaindB");
             SetGaindB = (delegate* unmanaged[Cdecl]<nint, byte, nuint, uint, int>)F("LMS_SetGaindB");
             SetLPFBW = (delegate* unmanaged[Cdecl]<nint, byte, nuint, double, int>)F("LMS_SetLPFBW");
             Calibrate = (delegate* unmanaged[Cdecl]<nint, byte, nuint, double, uint, int>)F("LMS_Calibrate");
