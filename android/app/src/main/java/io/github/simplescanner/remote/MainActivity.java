@@ -23,6 +23,7 @@ import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -49,7 +50,8 @@ public final class MainActivity extends Activity {
     private final ExecutorService net = Executors.newSingleThreadExecutor();
     private SharedPreferences prefs;
     private EditText address, password;
-    private TextView state, used, statusLine, problem;
+    private TextView state, used, statusLine, problem, balanceText, balanceHint;
+    private Boolean streamStereo;      // from /status: the PC's stream keeps left and right (null: not known yet)
     private LinearLayout radios;
     private boolean visible, fetching;
     private double statusMegabytes;
@@ -83,6 +85,39 @@ public final class MainActivity extends Activity {
             problem.setText("");
         });
         page.addView(problem);
+
+        // Balance: left against right, for a stereo stream (police on one side, fire on the other, say).
+        balanceText = text("", 13, DIM);
+        balanceText.setPadding(0, dp(12), 0, 0);
+        page.addView(balanceText);
+        SeekBar balance = new SeekBar(this);
+        balance.setMax(200);
+        Balance.position = prefs.getInt("balance", 0);
+        balance.setProgress(Balance.position + 100);
+        balance.setProgressTintList(ColorStateList.valueOf(OPEN));
+        balance.setThumbTintList(ColorStateList.valueOf(LCD));
+        balance.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar bar, int progress, boolean fromUser) {
+                int p = progress - 100;
+                if (Math.abs(p) < 6) p = 0;         // a little catch at the middle
+                Balance.position = p;
+                showBalance();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar bar) { }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar bar) {
+                if (Balance.position == 0) bar.setProgress(100);
+                prefs.edit().putInt("balance", Balance.position).apply();
+            }
+        });
+        page.addView(balance);
+        balanceHint = text("", 12, Color.GRAY);
+        page.addView(balanceHint);
+        showBalance();
 
         radios = new LinearLayout(this);
         radios.setOrientation(LinearLayout.VERTICAL);
@@ -142,6 +177,18 @@ public final class MainActivity extends Activity {
         ui.postDelayed(this::tick, 1000);
     }
 
+    // What the balance does now, and whether it can: only a stereo stream has two sides to balance.
+    private void showBalance() {
+        int p = Balance.position;
+        String where = p == 0 ? "both sides"
+            : p == -100 ? "left only" : p == 100 ? "right only"
+            : p < 0 ? "right at " + (100 + p) + "%" : "left at " + (100 - p) + "%";
+        balanceText.setText("Balance: " + where);
+        balanceHint.setText(Boolean.FALSE.equals(streamStereo)
+            ? "SimpleScanner's stream is mono: set Sound to Stereo under Listen from another device (its Settings tab) for the balance to work."
+            : "");
+    }
+
     private String base() {
         return Net.base(prefs.getString("address", ""));
     }
@@ -193,6 +240,12 @@ public final class MainActivity extends Activity {
 
     private void showRadios(JSONArray list) {
         radios.removeAllViews();
+        if (list.length() > 0) {
+            JSONObject first = list.optJSONObject(0);
+            // An older SimpleScanner says nothing of stereo: its stream is mono.
+            streamStereo = first != null && first.optBoolean("stereo", false);
+            showBalance();
+        }
         statusLine.setText(list.length() == 0 ? "No radios." : "");
         for (int k = 0; k < list.length(); k++) {
             JSONObject r = list.optJSONObject(k);

@@ -10,11 +10,27 @@ android {
         applicationId "io.github.simplescanner.remote"
         minSdk 26
         targetSdk 35
-        versionCode 3
-        versionName "0.3.0"
+        versionCode 4
+        versionName "0.4.0"
+    }
+
+    // One key for every build, so each version installs over the last (see README.txt with the key). The Android
+    // workflow passes it in from the repository's secrets; without them the build is signed with a throwaway key.
+    signingConfigs {
+        if (System.getenv("SS_KEYSTORE")) {
+            create("fixed") {
+                storeFile file(System.getenv("SS_KEYSTORE"))
+                storePassword System.getenv("SS_KEYSTORE_PASSWORD")
+                keyAlias "remote"
+                keyPassword System.getenv("SS_KEYSTORE_PASSWORD")
+            }
+        }
     }
 
     buildTypes {
+        debug {
+            if (System.getenv("SS_KEYSTORE")) signingConfig signingConfigs.fixed
+        }
         release {
             minifyEnabled false
         }

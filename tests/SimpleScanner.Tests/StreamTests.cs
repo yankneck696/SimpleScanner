@@ -191,6 +191,79 @@ public class StreamTests
         Assert.NotNull(feed.Read(ref read));
     }
 
+    // The channel mode of each frame: 3 is mono, 1 joint stereo (0 stereo, 2 dual channel).
+    private static List<int> Modes(byte[] mp3)
+    {
+        var modes = new List<int>();
+        for (int at = 0; at < mp3.Length;)
+        {
+            int length = Mp3Encoder.FrameLength(mp3.AsSpan(at));
+            if (length <= 0) break;
+            modes.Add(mp3[at + 3] >> 6);
+            at += length;
+        }
+        return modes;
+    }
+
+    [Fact]
+    public void AStereoStreamKeepsItsSidesAtTheSameBitrate()
+    {
+        Assert.Equal(32, Mp3Encoder.Code(32, false));
+        Assert.Equal(1032, Mp3Encoder.Code(32, true));
+        Assert.Equal(32, Mp3Encoder.KbpsOf(1032));
+        Assert.True(Mp3Encoder.IsStereo(1032));
+        Assert.False(Mp3Encoder.IsStereo(64));
+        Assert.True(Mp3Encoder.IsCode(1016));
+        Assert.False(Mp3Encoder.IsCode(1020));
+
+        foreach (bool stereo in new[] { false, true })
+        {
+            double now = 0;
+            using var feed = StreamFeed.ForTest(Mp3Encoder.Code(32, stereo), () => now);
+            Assert.NotNull(feed);
+            Assert.Equal(Mp3Encoder.Code(32, stereo), feed.Code);
+            Assert.Equal(32, feed.Kbps);
+            var bytes = new List<byte>();
+            long read = feed.Ring.End;
+            // A call on the left only, as a group set to L puts it, louder than the limiter's ceiling now and then.
+            var tone = Tone(960, 1.2);
+            var left = new float[2 * 960];
+            for (int k = 0; k < 960; k++) left[2 * k] = tone[k];
+            for (int b = 0; b < 150; b++)
+            {
+                feed.Write(left);
+                now += 0.02;
+                feed.Pump();
+                if (feed.Read(ref read) is { } mp3)
+                {
+                    Assert.True(Frames(mp3, 32) > 0);
+                    bytes.AddRange(mp3);
+                }
+            }
+            var modes = Modes([.. bytes]);
+            Assert.NotEmpty(modes);
+            if (stereo) Assert.All(modes, m => Assert.NotEqual(3, m));
+            else Assert.All(modes, m => Assert.Equal(3, m));
+            // The same bitrate either way: three seconds at 32 kbit/s, less the first tenth's cushion.
+            Assert.InRange(bytes.Count, 11000, 12600);
+            Assert.Equal(0, feed.Dropped);
+        }
+    }
+
+    [Fact]
+    public void MonoAndStereoAtOneBitrateAreTwoStreams()
+    {
+        using var rx = new Receiver(new FakeSource { Serial = "A" }, playAudio: false, sampleRate: 2.4e6);
+        rx.StreamRates = [16, Mp3Encoder.Code(32, true), 32];
+        Assert.Equal(new[] { 16, 32, 1032 }, rx.StreamRates);
+        long a = -1, b = -1;
+        Assert.Null(rx.ReadStream(64, ref a));
+        Assert.Equal(-1, a);
+        rx.ReadStream(1032, ref b);           // there: from now on
+        Assert.True(b >= 0);
+        rx.StreamRates = [];
+    }
+
     [Fact]
     public void AnIcyBlockIsTheTitleInSixteenByteUnits()
     {

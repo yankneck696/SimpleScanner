@@ -24,6 +24,7 @@ public sealed class StreamRadio
     private readonly Mp3Reader _read;
     private long _position = -1;
     private int _kbps = 32;
+    private volatile bool _stereo;
     private readonly object _gate = new();
     private readonly LinkedList<byte[]> _burst = new();
     private int _burstBytes;
@@ -56,6 +57,14 @@ public sealed class StreamRadio
         get => Volatile.Read(ref _kbps);
         set => Volatile.Write(ref _kbps, value);
     }
+    /// <summary>The stream keeps left and right (each call where its group or Multi row puts it), at the same bitrate.</summary>
+    public bool Stereo
+    {
+        get => _stereo;
+        set => _stereo = value;
+    }
+    /// <summary>The code of the stream read for listeners: <see cref="Kbps"/>, plus <see cref="Mp3Encoder.StereoCode"/> when stereo.</summary>
+    public int Code => Mp3Encoder.Code(Kbps, Stereo);
     /// <summary>What the display says now: "channel · agency · frequency", or "talkgroup · system".</summary>
     public string Title => _title;
     public bool Open => _open;
@@ -136,8 +145,8 @@ public sealed class StreamRadio
     /// <summary>On the server's thread: the radio's MP3 since the last call, to every listener.</summary>
     internal void Pump()
     {
-        // A new bitrate is a new stream: its place in the old one means nothing (the ring tells, and starts it from now).
-        if (_read(Kbps, ref _position) is not { Length: > 0 } mp3) return;
+        // A new bitrate (or stereo) is a new stream: its place in the old one means nothing (the ring tells, and starts it from now).
+        if (_read(Code, ref _position) is not { Length: > 0 } mp3) return;
         lock (_gate)
         {
             _burst.AddLast(mp3);

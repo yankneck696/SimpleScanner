@@ -1067,7 +1067,7 @@
                 <TextBlock Classes="head" Text="LISTEN FROM ANOTHER DEVICE" />
                 <TextBlock Classes="label" TextWrapping="Wrap"
                            Text="Each radio's sound as a stream, with what it is receiving, on a web page for a phone or another computer on your network, or in a player such as VLC." />
-                <Grid ColumnDefinitions="104,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12">
+                <Grid ColumnDefinitions="104,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="12">
                   <TextBlock Text="Stream server" Classes="label" />
                   <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6">
                     <Button Classes="seg" Classes.lit="{Binding StreamServerOn}" Content="On" Margin="0" Command="{Binding SetStreamServerCommand}" CommandParameter="True"
@@ -1082,7 +1082,14 @@
                            ToolTip.Tip="Asked for by the page and the players (any user name). Empty: anyone on your network can listen. Kept in the system's password store." />
                   <TextBlock Grid.Row="3" Text="Quality" Classes="label" />
                   <ListBox Grid.Row="3" Grid.Column="1" Classes="segs" ItemsSource="{Binding StreamBitrates}" SelectedItem="{Binding SelectedStreamBitrate}"
-                           ToolTip.Tip="The stream's bitrate, mono at 22 kHz. 32 kbps is clear speech; 16 uses least data (about 7 MB an hour for each listener)" />
+                           ToolTip.Tip="The stream's bitrate at 22 kHz. 32 kbps is clear speech; 16 uses least data (about 7 MB an hour for each listener). In stereo the two sides share it: 32 or more is best" />
+                  <TextBlock Grid.Row="4" Text="Sound" Classes="label" />
+                  <StackPanel Grid.Row="4" Grid.Column="1" Orientation="Horizontal" Spacing="6">
+                    <Button Classes="seg" Classes.lit="{Binding !StreamStereo}" Content="Mono" Margin="0" Command="{Binding SetStreamStereoCommand}" CommandParameter="False"
+                            ToolTip.Tip="Left and right mixed together: the best sound for the bitrate" />
+                    <Button Classes="seg" Classes.lit="{Binding StreamStereo}" Content="Stereo" Margin="0" Command="{Binding SetStreamStereoCommand}" CommandParameter="True"
+                            ToolTip.Tip="Left and right kept: talkgroup groups set to L or R (Trunk tab), and Multi Monitor's places, stay apart on a phone or player. The Android app's Balance can then favour one side" />
+                  </StackPanel>
                 </Grid>
                 <TextBlock Text="{Binding StreamStatusText}" Classes="label" TextWrapping="Wrap" IsVisible="{Binding !StreamTrouble}" />
                 <TextBlock Text="{Binding StreamStatusText}" Foreground="{DynamicResource WarnText}" FontSize="12" TextWrapping="Wrap" IsVisible="{Binding StreamTrouble}" />

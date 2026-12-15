@@ -59,6 +59,7 @@ public sealed partial class MainViewModel
         _streamLoading = true;
         StreamPort = _settings.StreamPort;
         SelectedStreamBitrate = StreamBitrates.FirstOrDefault(b => (int)b.Value == _settings.StreamKbps) ?? StreamBitrates.First(b => (int)b.Value == Settings.DefaultStreamKbps);
+        StreamStereo = _settings.StreamStereo;
         _streamLoading = false;
         // The password is read only when the server is wanted: reading the keychain can ask the user.
         if (_settings.StreamServerOn) StreamServerOn = true;
@@ -102,6 +103,26 @@ public sealed partial class MainViewModel
         // A new bitrate needs no new server: the radios change over and the listeners carry on.
         if (_server is null) return;
         foreach (var r in _server.Radios) r.Kbps = _settings.StreamKbps;
+        UpdateStreamRates();
+    }
+
+    /// <summary>
+    /// The streams keep left and right: police on one side and fire on the other (Trunk tab, C / L / R by group), or
+    /// Multi Monitor's places, reach a phone or player in stereo. The same bitrate, shared between the two sides.
+    /// </summary>
+    [ObservableProperty] private bool _streamStereo;
+
+    [RelayCommand]
+    private void SetStreamStereo(string? on) => StreamStereo = on == "True";
+
+    partial void OnStreamStereoChanged(bool value)
+    {
+        if (_streamLoading) return;
+        _settings.StreamStereo = value;
+        _dirty = true;
+        // As for a new bitrate: the radios change over and the listeners' players carry on (a few may need Listen again).
+        if (_server is null) return;
+        foreach (var r in _server.Radios) r.Stereo = value;
         UpdateStreamRates();
     }
 
@@ -183,7 +204,8 @@ public sealed partial class MainViewModel
             return;
         }
         int kbps = _settings.StreamKbps;
-        _server.Radios = [.. RadioList.Select((r, k) => new StreamRadio(k + 1, r.Name, r.ReadStream) { Kbps = kbps })];
+        bool stereo = _settings.StreamStereo;
+        _server.Radios = [.. RadioList.Select((r, k) => new StreamRadio(k + 1, r.Name, r.ReadStream) { Kbps = kbps, Stereo = stereo })];
         _server.Control = (number, action) => Dispatcher.UIThread.InvokeAsync(() => StreamControl(number, action)).GetTask();
         UpdateStreamRates();
         StreamRunning = true;

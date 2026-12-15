@@ -295,27 +295,28 @@ public sealed partial class Receiver : IReceiver
     private Streaming.StreamFeed[] _feeds = [];
 
     /// <summary>
-    /// The radio's stream: its sound after the EQ and compressor, before the volume, made into MP3 at each of these
-    /// bitrates in kbit/s (each one of <see cref="Streaming.Mp3Encoder.Bitrates"/>), for <see cref="ReadStream"/>. Empty
-    /// is off. A bitrate still wanted keeps its encoder (its readers carry on); one whose encoder cannot be made (the
-    /// library is missing) is left out.
+    /// The radio's stream: its sound after the EQ and compressor, before the volume, made into MP3 for each of these
+    /// stream codes (<see cref="Streaming.Mp3Encoder.Code"/>: a bitrate in kbit/s, one of
+    /// <see cref="Streaming.Mp3Encoder.Bitrates"/>, plus <see cref="Streaming.Mp3Encoder.StereoCode"/> for stereo), for
+    /// <see cref="ReadStream"/>. Empty is off. A code still wanted keeps its encoder (its readers carry on); one whose
+    /// encoder cannot be made (the library is missing) is left out.
     /// </summary>
     public int[] StreamRates
     {
-        get => [.. Volatile.Read(ref _feeds).Select(f => f.Kbps)];
+        get => [.. Volatile.Read(ref _feeds).Select(f => f.Code)];
         set
         {
             int[] want = [.. (value ?? []).Where(k => k > 0).Distinct().Order()];
             lock (_cfg)
             {
                 var old = _feeds;
-                if (old.Select(f => f.Kbps).SequenceEqual(want)) return;
+                if (old.Select(f => f.Code).SequenceEqual(want)) return;
                 var feeds = new List<Streaming.StreamFeed>();
-                foreach (int kbps in want)
+                foreach (int code in want)
                 {
-                    if (old.FirstOrDefault(f => f.Kbps == kbps) is { } kept) feeds.Add(kept);
-                    else if (Streaming.StreamFeed.TryCreate(kbps) is { } made) feeds.Add(made);
-                    else Radio.RadioLog.Write($"stream: no MP3 encoder at {kbps} kbit/s (is the ss_encode library missing?)");
+                    if (old.FirstOrDefault(f => f.Code == code) is { } kept) feeds.Add(kept);
+                    else if (Streaming.StreamFeed.TryCreate(code) is { } made) feeds.Add(made);
+                    else Radio.RadioLog.Write($"stream: no MP3 encoder at {Streaming.Mp3Encoder.KbpsOf(code)} kbit/s{(Streaming.Mp3Encoder.IsStereo(code) ? " stereo" : "")} (is the ss_encode library missing?)");
                 }
                 Streaming.StreamFeed[] now = [.. feeds];
                 Volatile.Write(ref _feeds, now);
@@ -327,11 +328,11 @@ public sealed partial class Receiver : IReceiver
         }
     }
 
-    /// <summary>The stream's MP3 at this bitrate since a reader's position (see <see cref="Streaming.Mp3Ring.Read"/>), or null.</summary>
-    public byte[]? ReadStream(int kbps, ref long position)
+    /// <summary>The MP3 of the stream with this code (see <see cref="Streaming.Mp3Encoder.Code"/>) since a reader's position (see <see cref="Streaming.Mp3Ring.Read"/>), or null.</summary>
+    public byte[]? ReadStream(int code, ref long position)
     {
         foreach (var f in Volatile.Read(ref _feeds))
-            if (f.Kbps == kbps) return f.Read(ref position);
+            if (f.Code == code) return f.Read(ref position);
         return null;
     }
 

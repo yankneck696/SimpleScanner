@@ -24,7 +24,11 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.common.audio.AudioProcessor;
 import androidx.media3.exoplayer.DefaultLoadControl;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.audio.AudioSink;
+import androidx.media3.exoplayer.audio.DefaultAudioSink;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.ProgressiveMediaSource;
 
@@ -121,7 +125,16 @@ public final class PlayerService extends Service {
         DefaultLoadControl load = new DefaultLoadControl.Builder()
             .setBufferDurationsMs(2000, 8000, 1000, 2000)
             .build();
-        ExoPlayer p = new ExoPlayer.Builder(this)
+        // The Balance between left and right, in the player's own sound path.
+        DefaultRenderersFactory renderers = new DefaultRenderersFactory(this) {
+            @Override
+            protected AudioSink buildAudioSink(Context context, boolean enableFloatOutput, boolean enableAudioTrackPlaybackParams) {
+                return new DefaultAudioSink.Builder(context)
+                    .setAudioProcessors(new AudioProcessor[] {new Balance()})
+                    .build();
+            }
+        };
+        ExoPlayer p = new ExoPlayer.Builder(this, renderers)
             .setLoadControl(load)
             .setMediaSourceFactory(new ProgressiveMediaSource.Factory(http))
             .build();

@@ -3,7 +3,9 @@
 name: Android
 
 # Builds SimpleScanner Remote, the Android app (android/), as an APK to install by hand ("install unknown apps").
-# The APK is the run's artifact. Runs by hand, and when the app changes.
+# With the repository's secrets ANDROID_KEYSTORE_B64 and ANDROID_KEYSTORE_PASSWORD it is signed with the app's own key,
+# so each version installs over the last, and is put on the release "android-latest" as SimpleScanner-Remote.apk,
+# to download straight to a phone. Without them it is signed with a throwaway key and only kept as the run's artifact.
 on:
   workflow_dispatch:
   push:
@@ -12,7 +14,7 @@ on:
       - '.github/workflows/android.yml'
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   apk:
@@ -26,11 +28,38 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
+      - name: The app's signing key
+        id: key
+        env:
+          KEY_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEY_B64" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "$KEY_B64" | base64 -d > "$RUNNER_TEMP/remote.jks"
+            echo "SS_KEYSTORE=$RUNNER_TEMP/remote.jks" >> "$GITHUB_ENV"
+            echo "SS_KEYSTORE_PASSWORD=$KEY_PASSWORD" >> "$GITHUB_ENV"
+            echo "fixed=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No signing key in the repository's secrets: this APK will not install over another build."
+            echo "fixed=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Build the APK
         working-directory: android
         run: gradle --no-daemon assembleDebug
+      - name: Name it
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk SimpleScanner-Remote.apk
       - uses: actions/upload-artifact@v4
         with:
           name: simplescanner-remote-apk
-          path: android/app/build/outputs/apk/debug/*.apk
+          path: SimpleScanner-Remote.apk
           if-no-files-found: error
+      - name: Put it on the android-latest release
+        if: steps.key.outputs.fixed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(grep -o 'versionName "[^"]*"' android/app/build.gradle | cut -d'"' -f2)
+          gh release delete android-latest --cleanup-tag --yes 2>/dev/null || true
+          gh release create android-latest SimpleScanner-Remote.apk --target "$GITHUB_SHA" --prerelease \
+            --title "SimpleScanner Remote $version (Android)" \
+            --notes "The Android app, version $version, from $GITHUB_REF_NAME ($GITHUB_SHA). On the phone: tap SimpleScanner-Remote.apk below, then Install. It installs over an earlier version signed with the same key."

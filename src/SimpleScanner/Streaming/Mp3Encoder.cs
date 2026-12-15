@@ -6,8 +6,9 @@ using System.Runtime.InteropServices;
 namespace SimpleScanner.Streaming;
 
 /// <summary>
-/// An MP3 encoder for a radio's stream, through the ss_encode native library (native/encode: LAME 3.100). Mono, constant
-/// bitrate, no tags; the radio's 48 kHz sound in, LAME's own resampler down to the stream's rate. Use from one thread.
+/// An MP3 encoder for a radio's stream, through the ss_encode native library (native/encode: LAME 3.100). Mono or joint
+/// stereo, constant bitrate, no tags; the radio's 48 kHz sound in, LAME's own resampler down to the stream's rate. Use
+/// from one thread.
 /// </summary>
 public sealed unsafe partial class Mp3Encoder : IDisposable
 {
@@ -18,7 +19,27 @@ public sealed unsafe partial class Mp3Encoder : IDisposable
     /// <summary>The bitrates a stream may have at <see cref="StreamRate"/> (MPEG-2 Layer III allows these and more).</summary>
     public static readonly int[] Bitrates = [16, 24, 32, 48, 64];
 
+    /// <summary>
+    /// Added to a bitrate to make a stereo stream's code. Each stream a radio makes is known by a code, passed from the
+    /// window to the radio's helper and back with its MP3: the bitrate alone for mono (16 to 64), the bitrate plus this
+    /// for stereo (1016 to 1064), so a mono feed (Broadcastify's) and a stereo stream at the same bitrate are two streams.
+    /// </summary>
+    public const int StereoCode = 1000;
+
+    /// <summary>The code of the stream at this bitrate, mono or stereo.</summary>
+    public static int Code(int kbps, bool stereo) => stereo ? kbps + StereoCode : kbps;
+
+    /// <summary>The bitrate of the stream with this code.</summary>
+    public static int KbpsOf(int code) => code >= StereoCode ? code - StereoCode : code;
+
+    /// <summary>The stream with this code keeps left and right.</summary>
+    public static bool IsStereo(int code) => code >= StereoCode;
+
+    /// <summary>A code that names a stream SimpleScanner can make: one of <see cref="Bitrates"/>, mono or stereo.</summary>
+    public static bool IsCode(int code) => Bitrates.Contains(KbpsOf(code));
+
     [LibraryImport(Lib)] private static partial nint ss_mp3_new(int inRate, int outRate, int kbps);
+    [LibraryImport(Lib)] private static partial nint ss_mp3_new_channels(int inRate, int outRate, int kbps, int channels);
     [LibraryImport(Lib)] private static partial void ss_mp3_free(nint m);
     [LibraryImport(Lib)] private static partial int ss_mp3_room(int n);
     [LibraryImport(Lib)] private static partial int ss_mp3_encode(nint m, float* pcm, int n, byte* output, int cap);
@@ -32,24 +53,28 @@ public sealed unsafe partial class Mp3Encoder : IDisposable
     private byte[] _pending = new byte[8192];
     private int _pendingLength;
 
-    private Mp3Encoder(nint handle, int kbps)
+    private Mp3Encoder(nint handle, int kbps, int channels)
     {
         _handle = handle;
         Kbps = kbps;
+        Channels = channels;
     }
 
     public int Kbps { get; }
+
+    /// <summary>1 for mono, 2 for stereo: the samples <see cref="Encode"/> takes for each moment, left and right interleaved.</summary>
+    public int Channels { get; }
 
     /// <summary>
     /// A new encoder, or null when the native library is missing or refuses the rates. <paramref name="inRate"/>: the
     /// samples given; <paramref name="kbps"/>: one of <see cref="Bitrates"/>.
     /// </summary>
-    public static Mp3Encoder? TryCreate(int inRate, int kbps, int outRate = StreamRate)
+    public static Mp3Encoder? TryCreate(int inRate, int kbps, int outRate = StreamRate, bool stereo = false)
     {
         try
         {
-            nint h = ss_mp3_new(inRate, outRate, kbps);
-            return h == 0 ? null : new Mp3Encoder(h, kbps);
+            nint h = stereo ? ss_mp3_new_channels(inRate, outRate, kbps, 2) : ss_mp3_new(inRate, outRate, kbps);
+            return h == 0 ? null : new Mp3Encoder(h, kbps, stereo ? 2 : 1);
         }
         catch (Exception e) when (e is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException) { return null; }
     }
@@ -65,19 +90,20 @@ public sealed unsafe partial class Mp3Encoder : IDisposable
     }
 
     /// <summary>
-    /// Encode samples (-1 to 1). The whole MP3 frames made so far, which are often none while LAME fills a frame; good
-    /// until the next call. Throws if LAME fails.
+    /// Encode samples (-1 to 1); for stereo, left and right interleaved. The whole MP3 frames made so far, which are often
+    /// none while LAME fills a frame; good until the next call. Throws if LAME fails.
     /// </summary>
     public ReadOnlySpan<byte> Encode(ReadOnlySpan<float> pcm)
     {
         ObjectDisposedException.ThrowIf(_handle == 0, this);
-        if (pcm.IsEmpty) return [];
-        int room = ss_mp3_room(pcm.Length);
+        int frames = pcm.Length / Channels;
+        if (frames == 0) return [];
+        int room = ss_mp3_room(frames);
         if (_out.Length < room) _out = new byte[room];
         int k;
         fixed (float* p = pcm)
         fixed (byte* o = _out)
-            k = ss_mp3_encode(_handle, p, pcm.Length, o, _out.Length);
+            k = ss_mp3_encode(_handle, p, frames, o, _out.Length);
         if (k < 0) throw new InvalidOperationException($"MP3 encoder failed ({k})");
         return WholeFrames(_out.AsSpan(0, k));
     }

@@ -325,7 +325,7 @@ One radio watches only so much at once: about 6.4 MHz for an RSP, 3 MHz for a Pl
 
 ## Left, centre or right by group
 
-Each group heading in the talkgroup list (the talkgroups' categories: a sheriff's office, fire and EMS and so on) has a small button at its right: **C** (centre), **L** (left) or **R** (right). Press it to move from one to the next. A call to a talkgroup of that group then plays there, alone or with others, on the first radio or the second, until it ends; a change applies to a call in progress too. Police on the left and fire on the right, say, tell them apart without looking. The places are kept for each radio. A radio's **Pan** is applied on top.
+Each group heading in the talkgroup list (the talkgroups' categories: a sheriff's office, fire and EMS and so on) has a small button at its right: **C** (centre), **L** (left) or **R** (right). Press it to move from one to the next. A call to a talkgroup of that group then plays there, alone or with others, on the first radio or the second, until it ends; a change applies to a call in progress too. Police on the left and fire on the right, say, tell them apart without looking. The places are kept for each radio. A radio's **Pan** is applied on top. With the stream server's **Sound** set to **Stereo** (Settings tab), the places reach a phone or player too.
 
 ## The Trunk tab
 
@@ -487,7 +487,8 @@ SimpleScanner can serve each radio's sound on your network, with what it is rece
 - On the **Settings** tab, in the **Listen from another device** card, set **Stream server** to **On**. The card then lists the addresses to open, such as `http://192.168.1.20:8090/`: type one into the browser of a phone or computer on the same network. **Open the page** opens it on this computer.
 - **Port**: the TCP port it is served on, 8090 unless another program uses it. A port that is taken is said under the settings; choose another.
 - **Password**: asked for by the page and by players, with any user name. Leave it empty and anyone on your network can listen. It is kept where your system keeps passwords (see **Files and privacy**).
-- **Quality**: the stream's bitrate, mono at 22 kHz: 16, 24, 32 (to begin with), 48 or 64 kbps. **32 kbps** is clear speech and about 14 MB an hour for each listener; **16 kbps** uses half that, and is what Broadcastify feeds use. Higher is no clearer for radio speech.
+- **Quality**: the stream's bitrate, at 22 kHz: 16, 24, 32 (to begin with), 48 or 64 kbps. **32 kbps** is clear speech and about 14 MB an hour for each listener; **16 kbps** uses half that, and is what Broadcastify feeds use. Higher is no clearer for radio speech.
+- **Sound**: **Mono** (to begin with) mixes left and right, the best sound for the bitrate. **Stereo** keeps them apart: talkgroup groups set to **L** or **R** on the Trunk tab, and Multi Monitor's places, stay on their own sides on a phone or player, and the Android app's **Balance** can favour one. The two sides share the bitrate, so choose **32 kbps** or more for stereo. Broadcastify and Icecast feeds stay mono.
 - A changed port or password takes effect a moment after you stop typing.
 - The line under the card says how it is doing: on which port, with a password or not, and how many are listening; or, in amber, what is wrong (a port in use by another program, a password that could not be read, and so on).
 - While it runs, **Open the page** opens it in this computer's browser.
@@ -513,7 +514,7 @@ SimpleScanner can serve each radio's sound on your network, with what it is rece
 
 - Each radio's sound after its EQ and compressor (when they are on for it) and before its volume: the volume, Mute and Pan on this computer do not change the stream. A squelched channel is silence, and so is a hunt (see **The hunt**).
 - Every radio is streamed while the server is on, whether it is running or not (silence while it is off), so a player stays connected through a restart.
-- With Multi Monitor, the channels heard together are mixed into the one mono stream.
+- With Multi Monitor, the channels heard together are mixed into the one stream: in mono all in the middle, in stereo each from its place.
 
 ## The Android app
 
@@ -521,6 +522,7 @@ SimpleScanner can serve each radio's sound on your network, with what it is rece
 
 - Switch the stream server on (above), then type its address in the app, such as 192.168.1.20:8090 (the port can be left off when it is 8090), and the password if there is one. Press **Connect**.
 - **Listen** plays that radio's stream at the bitrate set under **Quality**. **16 kbps** is the kindest to mobile data, about 7 MB an hour; the app shows the data used, about.
+- **Balance**, with the stream in **Stereo** (see **Sound** above), favours the left or the right: all the way to one side, only that side is heard; in between, the other side is quieter. With police on the left and fire on the right, say, it picks which to hear, or which to hear louder. It is kept on the phone.
 - The APK is built by the repository's Android workflow. Install it with "Install unknown apps" allowed for the browser or file manager that opens it.
 
 ## From outside your network

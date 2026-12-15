@@ -184,6 +184,8 @@ public sealed class Settings
     /// <summary>Each radio's stream bitrate (kbit/s), one of <see cref="Streaming.Mp3Encoder.Bitrates"/>.</summary>
     public int StreamKbps { get; set; } = DefaultStreamKbps;
     public const int DefaultStreamKbps = 32;
+    /// <summary>Each radio's stream keeps left and right (joint stereo, at the same bitrate) rather than mono.</summary>
+    public bool StreamStereo { get; set; }
     /// <summary>The feeds: radios sent to Icecast servers and Broadcastify, in the order the user added them.</summary>
     public List<Streaming.FeedSettings> Feeds { get; set; } = [];
 

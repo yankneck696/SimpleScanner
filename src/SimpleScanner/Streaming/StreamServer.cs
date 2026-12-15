@@ -404,6 +404,7 @@ public sealed class StreamServer : IDisposable
             path = r.Path,
             name = r.Name,
             kbps = r.Kbps,
+            stereo = r.Stereo,
             on = r.On,
             title = r.Title,
             open = r.Open,
