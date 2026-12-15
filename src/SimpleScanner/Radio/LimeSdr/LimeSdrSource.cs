@@ -148,6 +148,14 @@ public sealed unsafe class LimeSdrSource : IIqSource
     private long _retuneStart;
     private double _lastRetuneMs;
 
+    // For the log: what LimeSuite says of the stream (overruns, dropped packets), the samples that came, and the retunes.
+    private long _received, _droppedAfterRetune;
+    private long _overruns, _underruns, _droppedPackets;
+    private int _retunes, _refused;
+    private double _retuneMsSum;
+    private long _diagSince;
+    private const double DiagnosticSeconds = 10;
+
     // Level and overload since housekeeping last looked: written by the stream, read by housekeeping.
     private readonly object _levelLock = new();
     private double _powerSum;
@@ -205,6 +213,10 @@ public sealed unsafe class LimeSdrSource : IIqSource
             _overloaded = false;
             Interlocked.Exchange(ref _drop, 0);
             TakeLevel();
+            _received = _droppedAfterRetune = _overruns = _underruns = _droppedPackets = 0;
+            _retunes = _refused = 0;
+            _retuneMsSum = 0;
+            _diagSince = Stopwatch.GetTimestamp();
             _thread = new Thread(Stream) { IsBackground = true, Name = "LimeSDR stream", Priority = ThreadPriority.AboveNormal };
             _thread.Start();
             _housekeeping = new Timer(_ => Housekeeping(), null, 100, 100);
@@ -259,9 +271,10 @@ public sealed unsafe class LimeSdrSource : IIqSource
         if (!(centerHz >= _range.Low && centerHz <= _range.High)) throw new InvalidOperationException(RangeText(centerHz));
 
         Check(LimeNative.SetSampleRate(_dev, sampleRate, 0), "set the sample rate");
-        double host, rf;
+        double host = 0, rf = 0;
         if (LimeNative.GetSampleRate(_dev, LimeNative.Rx, (nuint)_channel, &host, &rf) == 0 && Math.Abs(host - sampleRate) > 1)
             throw new InvalidOperationException($"The {info.Model} would not run at {sampleRate / 1e6:0.###} MS/s (it gave {host / 1e6:0.###}).");
+        Log($"rate {host / 1e6:0.####} MS/s (ADC {rf / 1e6:0.###} MS/s), inputs {string.Join(" ", Antennas)}, tunes {_range.Low / 1e6:0.#}-{_range.High / 1e6:0} MHz");
         SampleRate = sampleRate;
         // The analogue filter a little wider than the band taken (LimeSuite's least is 1.4 MHz).
         _ = LimeNative.SetLPFBW(_dev, LimeNative.Rx, (nuint)_channel, Math.Max(sampleRate, 1.5e6));
@@ -274,6 +287,7 @@ public sealed unsafe class LimeSdrSource : IIqSource
         // The DC offset and I/Q balance, measured once here (it takes a moment; a failure is said, not fatal).
         if (LimeNative.Calibrate(_dev, LimeNative.Rx, (nuint)_channel, Math.Max(sampleRate, 5e6), 0) != 0)
             Log($"calibration failed ({LimeNative.LastError()}); carrying on without it");
+        else Log($"calibrated at {centerHz / 1e6:0.####} MHz, gain {GainOfStep(_activeStep)} dB");
 
         _stream = (LimeNative.Stream*)NativeMemory.AllocZeroed((nuint)sizeof(LimeNative.Stream));
         _stream->IsTx = 0;
@@ -372,9 +386,14 @@ public sealed unsafe class LimeSdrSource : IIqSource
             // Until the LO has moved, nothing the stream reads is of the new frequency.
             Interlocked.Exchange(ref _drop, long.MaxValue);
             int r = LimeNative.SetLOFrequency(_dev, LimeNative.Rx, (nuint)_channel, LoFor(centerHz, _ppm));
+            // The LMS7002M's synthesizer now and then fails to lock ("cannot deliver frequency"): a second try mostly does.
+            for (int attempt = 0; r != 0 && attempt < 2; attempt++)
+                r = LimeNative.SetLOFrequency(_dev, LimeNative.Rx, (nuint)_channel, LoFor(centerHz, _ppm));
             CenterHz = centerHz;
+            _retunes++;
             if (r != 0)
             {
+                _refused++;
                 Log($"retune to {centerHz / 1e6:0.####} MHz refused: {LimeNative.LastError()}");
                 _outOfRange = true;
                 Interlocked.Exchange(ref _drop, 0);
@@ -386,7 +405,9 @@ public sealed unsafe class LimeSdrSource : IIqSource
             // What was waiting in the FIFO when the LO moved, and a little more for it to settle, is the old frequency's.
             LimeNative.StreamStatus status;
             long waiting = _stream != null && LimeNative.GetStreamStatus(_stream, &status) == 0 ? status.FifoFilledCount : FifoSamples;
-            Interlocked.Exchange(ref _drop, waiting + (long)(SettleSeconds * SampleRate) + BlockSamples);
+            long dropping = waiting + (long)(SettleSeconds * SampleRate) + BlockSamples;
+            Interlocked.Add(ref _droppedAfterRetune, dropping);
+            Interlocked.Exchange(ref _drop, dropping);
         }
     }
 
@@ -488,6 +509,7 @@ public sealed unsafe class LimeSdrSource : IIqSource
         try
         {
             if (!_running) return;
+            Diagnose();
             var (dbfs, clipped) = TakeLevel();
             if (clipped is double c) _overloaded = c > OverloadFraction;
             if (!_autoGain || Interlocked.Read(ref _drop) > 0 || _outOfRange
@@ -498,6 +520,36 @@ public sealed unsafe class LimeSdrSource : IIqSource
         }
         catch { }
         finally { Monitor.Exit(_gate); }
+    }
+
+    // Under _gate, ten times a second: LimeSuite's counts of the stream's troubles (each call gives those since the last),
+    // and every ten seconds, when something is amiss or the radio has retuned, a line in the log.
+    private void Diagnose()
+    {
+        if (_stream == null) return;
+        LimeNative.StreamStatus status;
+        if (LimeNative.GetStreamStatus(_stream, &status) == 0)
+        {
+            _overruns += status.Overrun;
+            _underruns += status.Underrun;
+            _droppedPackets += status.DroppedPackets;
+        }
+        double seconds = Stopwatch.GetElapsedTime(_diagSince).TotalSeconds;
+        if (seconds < DiagnosticSeconds) return;
+        long received = Interlocked.Exchange(ref _received, 0);
+        double rate = received / seconds;
+        bool slow = SampleRate > 0 && Math.Abs(rate - SampleRate) > 0.02 * SampleRate;
+        if (slow || _overruns > 0 || _droppedPackets > 0 || _retunes > 0)
+            Log($"last {seconds:0} s: {rate / 1e6:0.###} MS/s came (of {SampleRate / 1e6:0.###}), overruns {_overruns}, "
+                + $"dropped packets {_droppedPackets}, retunes {_retunes} ({_refused} refused), "
+                + $"{(_retunes > _refused ? _retuneMsSum / (_retunes - _refused) : 0):0.#} ms and "
+                + $"{(_retunes > 0 ? Interlocked.Exchange(ref _droppedAfterRetune, 0) / _retunes : 0)} samples set aside each, gain {GainOfStep(_activeStep)} dB"
+                + (_overloaded ? ", overloaded" : ""));
+        _overruns = _underruns = _droppedPackets = 0;
+        _retunes = _refused = 0;
+        _retuneMsSum = 0;
+        Interlocked.Exchange(ref _droppedAfterRetune, 0);
+        _diagSince = Stopwatch.GetTimestamp();
     }
 
     private (double? Dbfs, double? Clipped) TakeLevel()
@@ -538,6 +590,7 @@ public sealed unsafe class LimeSdrSource : IIqSource
                 return;
             }
             if (got == 0) continue;
+            Interlocked.Add(ref _received, got);
             // After a retune: what the FIFO held when the LO moved, and the settling, are the old frequency's.
             long drop = Interlocked.Read(ref _drop);
             int start = 0;
@@ -548,7 +601,9 @@ public sealed unsafe class LimeSdrSource : IIqSource
                 if (Interlocked.CompareExchange(ref _drop, Math.Max(left, 0), drop) != drop) continue;   // retuned again meanwhile
                 if (left >= 0) continue;
                 start = (int)drop;                            // the rest of this block is the new frequency's
-                Volatile.Write(ref _lastRetuneMs, Stopwatch.GetElapsedTime(Volatile.Read(ref _retuneStart)).TotalMilliseconds);
+                double ms = Stopwatch.GetElapsedTime(Volatile.Read(ref _retuneStart)).TotalMilliseconds;
+                Volatile.Write(ref _lastRetuneMs, ms);
+                lock (_levelLock) _retuneMsSum += ms;
                 _announceRetune = true;
             }
             Deliver(start, got - start);
