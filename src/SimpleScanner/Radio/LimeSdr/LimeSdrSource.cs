@@ -157,11 +157,13 @@ public sealed unsafe class LimeSdrSource : IIqSource
     private const double DiagnosticSeconds = 10;
     private float _peak;                           // the largest sample since the last log line, for the scaling
 
-    // A diagnostic capture: one second of the raw samples, half a second after the first start of this run, to
-    // lime-capture.cf32 (interleaved float I, Q) in the app's folder, with lime-capture.txt saying where and how.
-    private static bool _captured;
+    // A diagnostic capture: one second of the samples as they reach the receiver, taken 20 s after each start (so auto
+    // gain has settled) and on one frequency (a retune during it starts it again), to lime-capture.cf32 (interleaved
+    // float I, Q) in the app's folder, with lime-capture.txt saying the frequency and gain it was taken at.
     private FileStream? _capture;
     private long _captureLeft, _captureSkip;
+    private bool _captureHeader;
+    private volatile bool _captureRetuned;
 
     // Level and overload since housekeeping last looked: written by the stream, read by housekeeping.
     private readonly object _levelLock = new();
@@ -224,22 +226,18 @@ public sealed unsafe class LimeSdrSource : IIqSource
             _retunes = _refused = 0;
             _retuneMsSum = 0;
             _diagSince = Stopwatch.GetTimestamp();
-            if (!_captured)
+            try
             {
-                _captured = true;
-                try
-                {
-                    string folder = AppFiles.Folder;
-                    _capture = new FileStream(Path.Combine(folder, "lime-capture.cf32"), FileMode.Create, FileAccess.Write);
-                    _captureSkip = (long)(3 * sampleRate);
-                    _captureLeft = (long)sampleRate;
-                    File.WriteAllText(Path.Combine(folder, "lime-capture.txt"),
-                        $"center_hz={centerHz:R}\nrate={sampleRate:R}\nantenna={_antenna}\nchannel={_channel}\ngain_db={GainOfStep(_activeStep)}\nformat=cf32 (float I, float Q)\n");
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-                {
-                    _capture = null;
-                }
+                _capture?.Dispose();
+                _capture = new FileStream(Path.Combine(AppFiles.Folder, "lime-capture.cf32"), FileMode.Create, FileAccess.Write);
+                _captureSkip = (long)(20 * sampleRate);
+                _captureLeft = (long)sampleRate;
+                _captureHeader = false;
+                _captureRetuned = false;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                _capture = null;
             }
             _thread = new Thread(Stream) { IsBackground = true, Name = "LimeSDR stream", Priority = ThreadPriority.AboveNormal };
             _thread.Start();
@@ -359,6 +357,11 @@ public sealed unsafe class LimeSdrSource : IIqSource
             timer?.Dispose();
             // The stream's read waits at most a second; not from the stream itself (a failure stops from the pool).
             if (thread is not null && thread != Thread.CurrentThread) thread.Join(5000);
+            if (thread is null || !thread.IsAlive)
+            {
+                _capture?.Dispose();
+                _capture = null;
+            }
             lock (_gate) Close();
             Log("stopped");
         }
@@ -425,6 +428,7 @@ public sealed unsafe class LimeSdrSource : IIqSource
             for (int attempt = 0; r != 0 && attempt < 2; attempt++)
                 r = LimeNative.SetLOFrequency(_dev, LimeNative.Rx, (nuint)_channel, LoFor(centerHz, _ppm));
             CenterHz = centerHz;
+            _captureRetuned = true;
             _retunes++;
             if (r != 0)
             {
@@ -629,7 +633,6 @@ public sealed unsafe class LimeSdrSource : IIqSource
             }
             if (got == 0) continue;
             Interlocked.Add(ref _received, got);
-            if (_capture is { } file) Capture(file, got);
             // After a retune: what the FIFO held when the LO moved, and the settling, are the old frequency's.
             long drop = Interlocked.Read(ref _drop);
             int start = 0;
@@ -645,36 +648,52 @@ public sealed unsafe class LimeSdrSource : IIqSource
                 lock (_levelLock) _retuneMsSum += ms;
                 _announceRetune = true;
             }
+            if (_capture is { } file) Capture(file, start, got - start);
             Deliver(start, got - start);
         }
     }
 
-    // The raw samples as they came, for the diagnostic capture: after the skip, until a second is written.
-    private void Capture(FileStream file, int got)
+    // The samples the receiver gets, for the diagnostic capture: after the skip, one second on one frequency.
+    private void Capture(FileStream file, int start, int n)
     {
         try
         {
-            int from = 0;
+            if (_captureRetuned)
+            {
+                _captureRetuned = false;
+                if (_captureHeader)
+                {
+                    file.SetLength(0);
+                    file.Position = 0;
+                    _captureLeft = (long)SampleRate;
+                    _captureHeader = false;
+                }
+            }
             if (_captureSkip > 0)
             {
-                long skip = Math.Min(_captureSkip, got);
+                long skip = Math.Min(_captureSkip, n);
                 _captureSkip -= skip;
-                from = (int)skip;
+                start += (int)skip;
+                n -= (int)skip;
             }
-            int take = (int)Math.Min(got - from, _captureLeft);
-            if (take > 0)
+            int take = (int)Math.Min(n, _captureLeft);
+            if (take <= 0) return;
+            if (!_captureHeader)
             {
-                file.Write(MemoryMarshal.AsBytes(_iq.AsSpan(2 * from, 2 * take)));
-                _captureLeft -= take;
+                _captureHeader = true;
+                File.WriteAllText(Path.Combine(AppFiles.Folder, "lime-capture.txt"),
+                    $"center_hz={CenterHz:R}\nrate={SampleRate:R}\nantenna={_antenna}\nchannel={_channel}\ngain_db={GainOfStep(_activeStep)}\nformat=cf32 (float I, float Q)\n");
             }
+            file.Write(MemoryMarshal.AsBytes(_iq.AsSpan(2 * start, 2 * take)));
+            _captureLeft -= take;
             if (_captureLeft <= 0)
             {
                 file.Dispose();
                 _capture = null;
-                Log("wrote one second of samples to lime-capture.cf32");
+                Log($"wrote one second of samples to lime-capture.cf32 at {CenterHz / 1e6:0.####} MHz, gain {GainOfStep(_activeStep)} dB");
             }
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
             file.Dispose();
             _capture = null;
