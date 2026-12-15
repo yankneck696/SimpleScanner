@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 KC2RGW Chris
 
+using SimpleScanner.Radio.LimeSdr;
 using SimpleScanner.Radio.Pluto;
 using SimpleScanner.Radio.RtlSdr;
 using SimpleScanner.Radio.SdrPlay;
@@ -8,23 +9,25 @@ using SimpleScanner.Radio.SdrPlay;
 namespace SimpleScanner.Radio;
 
 /// <summary>
-/// Every kind of radio the scanner works, in one list: SDRplay RSPs (through SDRplay's API), PlutoSDRs (through libiio)
-/// and RTL-SDR dongles (through librtlsdr). A radio's serial number says which kind it is: "pluto:" or "ip:" a PlutoSDR,
-/// "rtl:" an RTL-SDR, anything else an SDRplay radio.
+/// Every kind of radio the scanner works, in one list: SDRplay RSPs (through SDRplay's API), PlutoSDRs (through libiio),
+/// RTL-SDR dongles (through librtlsdr) and LimeSDRs (through LimeSuite). A radio's serial number says which kind it is:
+/// "pluto:" or "ip:" a PlutoSDR, "rtl:" an RTL-SDR, "lime:" a LimeSDR, anything else an SDRplay radio.
 /// </summary>
 public static class RadioCatalog
 {
     /// <summary>The kinds of radio there are, in the order they are offered.</summary>
-    public enum Kind { SdrPlay, Pluto, RtlSdr }
+    public enum Kind { SdrPlay, Pluto, RtlSdr, LimeSdr }
 
     public static Kind KindOf(string serial) =>
-        PlutoSource.IsPlutoSerial(serial) ? Kind.Pluto : RtlSdrSource.IsRtlSerial(serial) ? Kind.RtlSdr : Kind.SdrPlay;
+        PlutoSource.IsPlutoSerial(serial) ? Kind.Pluto : RtlSdrSource.IsRtlSerial(serial) ? Kind.RtlSdr
+        : LimeSdrSource.IsLimeSerial(serial) ? Kind.LimeSdr : Kind.SdrPlay;
 
     private static readonly (Kind Kind, Func<IReadOnlyList<RadioInfo>> List)[] Listers =
     [
         (Kind.SdrPlay, SdrPlaySource.ListRadios),
         (Kind.Pluto, PlutoSource.ListRadios),
         (Kind.RtlSdr, RtlSdrSource.ListRadios),
+        (Kind.LimeSdr, LimeSdrSource.ListRadios),
     ];
 
     /// <summary>
@@ -70,6 +73,7 @@ public static class RadioCatalog
         {
             Kind.Pluto => (new PlutoSource { Serial = chosen }, PlutoSource.DefaultSampleRate),
             Kind.RtlSdr => (new RtlSdrSource { Serial = chosen }, RtlSdrSource.DefaultSampleRate),
+            Kind.LimeSdr => (new LimeSdrSource { Serial = chosen }, LimeSdrSource.DefaultSampleRate),
             _ => (new SdrPlaySource { Serial = chosen, OnlyThisRadio = !any && chosen is not null, HandOverStalls = helper }, Receiver.DefaultSampleRate),
         };
     }

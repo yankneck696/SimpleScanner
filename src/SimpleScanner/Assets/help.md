@@ -589,7 +589,7 @@ The EQ and compressor, the same for every radio; see **EQ and compressor** under
 
 # Hardware
 
-SimpleScanner works SDRplay RSP receivers through SDRplay's API version 3, PlutoSDR-type radios through libiio and RTL-SDR dongles through librtlsdr (see **PlutoSDR and PlutoSky R2** and **RTL-SDR dongles** below). It does not work other makes of SDR (Airspy, HackRF and so on).
+SimpleScanner works SDRplay RSP receivers through SDRplay's API version 3, PlutoSDR-type radios through libiio, RTL-SDR dongles through librtlsdr and LimeSDRs through LimeSuite (see **PlutoSDR and PlutoSky R2**, **RTL-SDR dongles** and **LimeSDR** below). It does not work other makes of SDR (Airspy, HackRF and so on).
 
 ## The RSP models
 
@@ -650,6 +650,19 @@ Dongles with the RTL2832U chip (the RTL-SDR Blog V3 and V4, NooElec and the rest
 - Switch off any radio in SimpleScanner using that dongle first, and close other programs that may have it.
 - Up to 11 letters, digits, '-' or '_' on most dongles (the room left after the maker's names in its EEPROM).
 - Only the serial number is changed. Unplug the dongle and plug it in again: it is then listed with its new number. A dongle without an EEPROM cannot be given one.
+
+## LimeSDR
+
+The LimeSDR-USB (and the other radios LimeSuite drives with the LMS7002M chip, such as the LimeSDR Mini) is worked through LimeSuite's library. It runs at 3.84 MS/s: about 3 MHz is received at once, receive channel 1 (RX1).
+
+**Not yet tried with a LimeSDR.** The support was written against LimeSuite's C API; reports are welcome.
+
+- **Software.** Windows: LimeSuite.dll beside SimpleScanner or on the PATH (Lime's LimeSuite installer, PothosSDR and radioconda all have it), and the LimeSDR's USB driver. Linux: `sudo apt install limesuite liblimesuite-dev` (or your distribution's LimeSuite). macOS: `brew install limesuite`. LimeSuite NG does not have the C API this uses: use LimeSuite 20.10 or newer of the original.
+- **In the Receiver box** each is its model ("LimeSDR-USB") and serial number. Close LimeSuiteGUI, SDR# and other programs that may have it open first.
+- **Antenna** chooses the input, and so the socket to connect the antenna to. On the LimeSDR-USB: **LNAL** is RX1_L (to begin with: the scanner bands, up to about 2 GHz), **LNAH** RX1_H (above 1.5 GHz), **LNAW** RX1_W (wideband, less sensitive). On a LimeSDR Mini the names are its own.
+- **Tuning range** is what LimeSuite says (about 30 MHz to 3.8 GHz on the LimeSDR-USB, lower with LimeSuite's own help). A channel outside it is silent.
+- **Gain** is LimeSuite's receive gain, 73 dB down to 1 dB in 3 dB steps; auto gain keeps the level below overload and never uses more gain than the step set. **PPM** corrects its reference. There is no bias tee. Signal levels are not calibrated: use **Level offset** to match.
+- At each start it measures its own DC offset and I/Q balance, which takes a moment.
 
 ## Antennas
 
