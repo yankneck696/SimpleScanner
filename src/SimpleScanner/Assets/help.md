@@ -653,13 +653,13 @@ Dongles with the RTL2832U chip (the RTL-SDR Blog V3 and V4, NooElec and the rest
 
 ## LimeSDR
 
-The LimeSDR-USB (and the other radios LimeSuite drives with the LMS7002M chip, such as the LimeSDR Mini) is worked through LimeSuite's library. It runs at 3.84 MS/s: about 3 MHz is received at once, receive channel 1 (RX1).
+The LimeSDR-USB (and the other radios LimeSuite drives with the LMS7002M chip, such as the LimeSDR Mini) is worked through LimeSuite's library. It runs at 3.84 MS/s: about 3 MHz is received at once, on the channel (RX1 or RX2) of the socket chosen as its antenna.
 
 **Not yet tried with a LimeSDR.** The support was written against LimeSuite's C API; reports are welcome.
 
 - **Software.** Windows: LimeSuite.dll beside SimpleScanner or on the PATH (Lime's LimeSuite installer, PothosSDR and radioconda all have it), and the LimeSDR's USB driver. Linux: `sudo apt install limesuite liblimesuite-dev` (or your distribution's LimeSuite). macOS: `brew install limesuite`. LimeSuite NG does not have the C API this uses: use LimeSuite 20.10 or newer of the original.
 - **In the Receiver box** each is its model ("LimeSDR-USB") and serial number. Close LimeSuiteGUI, SDR# and other programs that may have it open first.
-- **Antenna** chooses the input, and so the socket to connect the antenna to. On the LimeSDR-USB: **LNAL** is RX1_L (to begin with: the scanner bands, up to about 2 GHz), **LNAH** RX1_H (above 1.5 GHz), **LNAW** RX1_W (wideband, less sensitive). On a LimeSDR Mini the names are its own.
+- **Antenna** chooses the socket, by the name printed beside it: every receive input of both channels. On the LimeSDR-USB: **RX1_L** or **RX2_L** (the low-band input, to begin with RX1_L: the scanner bands, up to about 2 GHz), **RX1_H** or **RX2_H** (above 1.5 GHz), **RX1_W** or **RX2_W** (wideband, less sensitive). Moving between RX1 and RX2 restarts the radio for a moment; within one channel it switches at once. A LimeSDR Mini has fewer.
 - **Tuning range** is what LimeSuite says (about 30 MHz to 3.8 GHz on the LimeSDR-USB, lower with LimeSuite's own help). A channel outside it is silent.
 - **Gain** is LimeSuite's receive gain, 73 dB down to 1 dB in 3 dB steps; auto gain keeps the level below overload and never uses more gain than the step set. **PPM** corrects its reference. There is no bias tee. Signal levels are not calibrated: use **Level offset** to match.
 - At each start it measures its own DC offset and I/Q balance, which takes a moment.

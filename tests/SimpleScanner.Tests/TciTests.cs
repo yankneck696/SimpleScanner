@@ -207,8 +207,9 @@ public class TciTests
         await Send(ws, "audio_samplerate:48000;audio_stream_channels:2;audio_start:0;");
         var buffer = new byte[1 << 20];
         var samples = new List<float>();
-        using var cancel = new CancellationTokenSource(8000);
-        int frames = 0;
+        using var cancel = new CancellationTokenSource(15000);
+        int frames = 0, after = 0;
+        bool heard = false;
         while (samples.Count < 48000)      // half a second of stereo
         {
             var r = await ws.ReceiveAsync(buffer.AsMemory(), cancel.Token);
@@ -229,7 +230,17 @@ public class TciTests
             Assert.Equal(2048u, length);                                                   // TCI's frame at 48 kHz
             Assert.Equal(2u, BinaryPrimitives.ReadUInt32LittleEndian(head[28..]));          // channels
             Assert.Equal((uint)frames, BinaryPrimitives.ReadUInt32LittleEndian(head[32..])); // counter
-            if (++frames <= 10) continue;       // past the start, while the sound gathers
+            frames++;
+            // Past the start, while the sound gathers: from the first frame with the tone in it (on a busy machine
+            // the radios' sound can take a while to begin), and the one after.
+            if (!heard)
+            {
+                float peak = 0;
+                for (int k = 0; k < length; k++) peak = Math.Max(peak, Math.Abs(BinaryPrimitives.ReadSingleLittleEndian(buffer.AsSpan(64 + 4 * k))));
+                heard = peak > 0.1f;
+                continue;
+            }
+            if (++after <= 1) continue;
             for (int k = 0; k < length; k++) samples.Add(BinaryPrimitives.ReadSingleLittleEndian(buffer.AsSpan(64 + 4 * k)));
         }
         playing.Cancel();

@@ -8,8 +8,9 @@ namespace SimpleScanner.Radio.LimeSdr;
 
 /// <summary>
 /// A LimeSDR-USB (or another LMS7002M radio LimeSuite drives: the LimeSDR Mini, LimeNET Micro), through LimeSuite's C
-/// API. Receive channel 1 (RX1), on the input chosen as its antenna: on the LimeSDR-USB LNAL is the RX1_L socket (up to
-/// about 2 GHz, the scanner bands), LNAH RX1_H (above 1.5 GHz) and LNAW RX1_W (wideband, less sensitive).
+/// API. Every receive input is offered as an antenna, by the name of its socket: on the LimeSDR-USB RX1_L and RX2_L (the
+/// low-band LNA, up to about 2 GHz: the scanner bands), RX1_H and RX2_H (above 1.5 GHz) and RX1_W and RX2_W (wideband,
+/// less sensitive). The channel (RX1 or RX2) follows the socket chosen.
 ///
 /// Gain: LimeSuite's 0 to 73 dB for the receive chain (LNA, TIA and PGA together), in 3 dB steps below the top: at
 /// <see cref="GainStep"/>, or with <see cref="AutoGain"/> from the level of the samples, never above the step set
@@ -90,9 +91,34 @@ public sealed unsafe class LimeSdrSource : IIqSource
     internal static List<string> UsableAntennas(IEnumerable<string> names) =>
         [.. names.Where(n => n.Length > 0 && !n.Equals("NONE", StringComparison.OrdinalIgnoreCase) && !n.StartsWith("LB", StringComparison.OrdinalIgnoreCase))];
 
-    /// <summary>The input to begin with: LNAL (the scanner bands' socket on the LimeSDR-USB) when there is one, else the first.</summary>
+    /// <summary>A receive input of a channel, LimeSuite's name for it, and its index in LimeSuite's list.</summary>
+    internal sealed record Port(string Name, int Channel, string Lna, int Index);
+
+    /// <summary>
+    /// The socket's name for an input of a channel (0 is RX1): "LNAL" on channel 0 is RX1_L, as printed on the LimeSDR-USB;
+    /// a name not of that form keeps it, after the channel ("RX1 Auto").
+    /// </summary>
+    internal static string PortName(int channel, string lna) =>
+        lna.Length == 4 && lna.StartsWith("LNA", StringComparison.OrdinalIgnoreCase)
+            ? $"RX{channel + 1}_{char.ToUpperInvariant(lna[3])}"
+            : $"RX{channel + 1} {lna}";
+
+    /// <summary>Every receive input of every channel, from LimeSuite's list for each, in order: RX1's, then RX2's.</summary>
+    internal static List<Port> PortsOf(IReadOnlyList<IReadOnlyList<string>> namesByChannel)
+    {
+        var ports = new List<Port>();
+        for (int ch = 0; ch < namesByChannel.Count; ch++)
+        {
+            var names = namesByChannel[ch];
+            for (int k = 0; k < names.Count; k++)
+                if (UsableAntennas([names[k]]).Count == 1) ports.Add(new Port(PortName(ch, names[k]), ch, names[k], k));
+        }
+        return ports;
+    }
+
+    /// <summary>The input to begin with: RX1_L (the scanner bands' socket on the LimeSDR-USB) when there is one, else the first.</summary>
     internal static string DefaultAntenna(IReadOnlyList<string> usable) =>
-        usable.FirstOrDefault(a => a.Equals("LNAL", StringComparison.OrdinalIgnoreCase)) ?? usable.FirstOrDefault() ?? "LNAL";
+        usable.FirstOrDefault(a => a.Equals("RX1_L", StringComparison.OrdinalIgnoreCase)) ?? usable.FirstOrDefault() ?? "RX1_L";
 
     /// <summary>The LO to ask for so the radio, its reference off by <paramref name="ppm"/>, really tunes <paramref name="hz"/>.</summary>
     internal static double LoFor(double hz, double ppm) => hz / (1 + ppm / 1e6);
@@ -110,8 +136,9 @@ public sealed unsafe class LimeSdrSource : IIqSource
     private int _gainStep, _activeStep;
     private double _ppm;
     private (double Low, double High) _range = (30e6, 3.8e9);
-    private string _antenna = "LNAL";
-    private List<string> _antennaNames = [];      // LimeSuite's own list, by index
+    private string _antenna = "RX1_L";
+    private List<Port> _ports = [];
+    private int _channel;                          // the receive channel of the antenna chosen: 0 is RX1
     private readonly Dictionary<long, int> _stepFor = [];      // by centre, in 100 kHz units: the step each tuning wanted
     private float[] _iq = [], _i = [], _q = [];
 
@@ -136,7 +163,7 @@ public sealed unsafe class LimeSdrSource : IIqSource
     public event IqHandler? Samples;
     public event Action<string>? Failed;
 
-    public IReadOnlyList<string> Antennas { get; private set; } = ["LNAL", "LNAH", "LNAW"];
+    public IReadOnlyList<string> Antennas { get; private set; } = ["RX1_L", "RX1_H", "RX1_W", "RX2_L", "RX2_H", "RX2_W"];
     public bool HasBiasT => false;
     public bool HasFmNotch => false;
     public bool Overloaded => _overloaded;
@@ -210,16 +237,22 @@ public sealed unsafe class LimeSdrSource : IIqSource
         Radio = info;
         Description = $"{info.Model} {info.Serial[Prefix.Length..]}";
         Check(LimeNative.Init(_dev), "set it up");
-        Check(LimeNative.EnableChannel(_dev, LimeNative.Rx, 0, 1), "switch on its receiver");
 
-        // The receive inputs, by name and LimeSuite's index.
-        var names = new byte[8 * LimeNative.NameBytes];
-        int count;
-        fixed (byte* n = names) count = LimeNative.GetAntennaList(_dev, LimeNative.Rx, 0, n);
-        _antennaNames = [.. Enumerable.Range(0, Math.Clamp(count, 0, 8)).Select(k => LimeNative.Text(names.AsSpan(k * LimeNative.NameBytes, LimeNative.NameBytes)))];
-        var usable = UsableAntennas(_antennaNames);
-        if (usable.Count > 0) Antennas = usable;
+        // Every receive input of every channel, by its socket's name.
+        int channels = Math.Clamp(LimeNative.GetNumChannels(_dev, LimeNative.Rx), 1, 4);
+        var byChannel = new List<IReadOnlyList<string>>();
+        for (int ch = 0; ch < channels; ch++)
+        {
+            var names = new byte[8 * LimeNative.NameBytes];
+            int count;
+            fixed (byte* n = names) count = LimeNative.GetAntennaList(_dev, LimeNative.Rx, (nuint)ch, n);
+            byChannel.Add([.. Enumerable.Range(0, Math.Clamp(count, 0, 8)).Select(k => LimeNative.Text(names.AsSpan(k * LimeNative.NameBytes, LimeNative.NameBytes)))]);
+        }
+        _ports = PortsOf(byChannel);
+        if (_ports.Count > 0) Antennas = [.. _ports.Select(p => p.Name)];
         if (!Antennas.Contains(_antenna)) _antenna = DefaultAntenna(Antennas);
+        _channel = _ports.FirstOrDefault(p => p.Name == _antenna)?.Channel ?? 0;
+        Check(LimeNative.EnableChannel(_dev, LimeNative.Rx, (nuint)_channel, 1), "switch on its receiver");
 
         LimeNative.Range range;
         if (LimeNative.GetLOFrequencyRange(_dev, LimeNative.Rx, &range) == 0 && range.Max > range.Min) _range = (range.Min, range.Max);
@@ -227,24 +260,24 @@ public sealed unsafe class LimeSdrSource : IIqSource
 
         Check(LimeNative.SetSampleRate(_dev, sampleRate, 0), "set the sample rate");
         double host, rf;
-        if (LimeNative.GetSampleRate(_dev, LimeNative.Rx, 0, &host, &rf) == 0 && Math.Abs(host - sampleRate) > 1)
+        if (LimeNative.GetSampleRate(_dev, LimeNative.Rx, (nuint)_channel, &host, &rf) == 0 && Math.Abs(host - sampleRate) > 1)
             throw new InvalidOperationException($"The {info.Model} would not run at {sampleRate / 1e6:0.###} MS/s (it gave {host / 1e6:0.###}).");
         SampleRate = sampleRate;
         // The analogue filter a little wider than the band taken (LimeSuite's least is 1.4 MHz).
-        _ = LimeNative.SetLPFBW(_dev, LimeNative.Rx, 0, Math.Max(sampleRate, 1.5e6));
+        _ = LimeNative.SetLPFBW(_dev, LimeNative.Rx, (nuint)_channel, Math.Max(sampleRate, 1.5e6));
         SelectAntenna();
 
-        Check(LimeNative.SetLOFrequency(_dev, LimeNative.Rx, 0, LoFor(centerHz, _ppm)), "tune it");
+        Check(LimeNative.SetLOFrequency(_dev, LimeNative.Rx, (nuint)_channel, LoFor(centerHz, _ppm)), "tune it");
         CenterHz = centerHz;
         _activeStep = _autoGain && _stepFor.TryGetValue(Key(centerHz), out int s) ? Math.Max(s, _gainStep) : _gainStep;
         WriteGain(_activeStep);
         // The DC offset and I/Q balance, measured once here (it takes a moment; a failure is said, not fatal).
-        if (LimeNative.Calibrate(_dev, LimeNative.Rx, 0, Math.Max(sampleRate, 5e6), 0) != 0)
+        if (LimeNative.Calibrate(_dev, LimeNative.Rx, (nuint)_channel, Math.Max(sampleRate, 5e6), 0) != 0)
             Log($"calibration failed ({LimeNative.LastError()}); carrying on without it");
 
         _stream = (LimeNative.Stream*)NativeMemory.AllocZeroed((nuint)sizeof(LimeNative.Stream));
         _stream->IsTx = 0;
-        _stream->Channel = 0;
+        _stream->Channel = (uint)_channel;
         _stream->FifoSize = FifoSamples;
         _stream->ThroughputVsLatency = 0.5f;
         _stream->DataFmt = 0;          // floats, full scale +-1
@@ -255,8 +288,8 @@ public sealed unsafe class LimeSdrSource : IIqSource
 
     private void SelectAntenna()
     {
-        int index = _antennaNames.IndexOf(_antenna);
-        if (index >= 0) Check(LimeNative.SetAntenna(_dev, LimeNative.Rx, 0, (nuint)index), $"choose its {_antenna} input");
+        if (_ports.FirstOrDefault(p => p.Name == _antenna) is { } port)
+            Check(LimeNative.SetAntenna(_dev, LimeNative.Rx, (nuint)port.Channel, (nuint)port.Index), $"choose its {_antenna} input");
     }
 
     public void Stop()
@@ -296,7 +329,7 @@ public sealed unsafe class LimeSdrSource : IIqSource
         }
         if (_dev != 0)
         {
-            _ = LimeNative.EnableChannel(_dev, LimeNative.Rx, 0, 0);
+            _ = LimeNative.EnableChannel(_dev, LimeNative.Rx, (nuint)_channel, 0);
             _ = LimeNative.Close(_dev);
             _dev = 0;
         }
@@ -338,7 +371,7 @@ public sealed unsafe class LimeSdrSource : IIqSource
             int step = _autoGain && _stepFor.TryGetValue(Key(centerHz), out int s) ? Math.Max(s, _gainStep) : _gainStep;
             // Until the LO has moved, nothing the stream reads is of the new frequency.
             Interlocked.Exchange(ref _drop, long.MaxValue);
-            int r = LimeNative.SetLOFrequency(_dev, LimeNative.Rx, 0, LoFor(centerHz, _ppm));
+            int r = LimeNative.SetLOFrequency(_dev, LimeNative.Rx, (nuint)_channel, LoFor(centerHz, _ppm));
             CenterHz = centerHz;
             if (r != 0)
             {
@@ -363,7 +396,7 @@ public sealed unsafe class LimeSdrSource : IIqSource
     private void WriteGain(int step)
     {
         step = Math.Clamp(step, 0, MaxStep);
-        if (_dev != 0 && LimeNative.SetGaindB(_dev, LimeNative.Rx, 0, (uint)GainOfStep(step)) == 0) _activeStep = step;
+        if (_dev != 0 && LimeNative.SetGaindB(_dev, LimeNative.Rx, (nuint)_channel, (uint)GainOfStep(step)) == 0) _activeStep = step;
     }
 
     public string Antenna
@@ -371,13 +404,38 @@ public sealed unsafe class LimeSdrSource : IIqSource
         get => _antenna;
         set
         {
-            lock (_gate)
+            lock (_lifecycle)
             {
-                if (!Antennas.Contains(value) || value == _antenna) return;
-                _antenna = value;
-                if (_running) SelectAntenna();      // LimeSuite switches the input while it streams
+                lock (_gate)
+                {
+                    if (!Antennas.Contains(value) || value == _antenna) return;
+                    _antenna = value;
+                    if (!_running) return;
+                    // The same channel: LimeSuite switches the input while it streams.
+                    if (_ports.FirstOrDefault(p => p.Name == value)?.Channel == _channel)
+                    {
+                        SelectAntenna();
+                        return;
+                    }
+                }
+                // The other channel (RX1 to RX2): its own stream, so stop and start again on it.
+                Restart();
             }
         }
+    }
+
+    private void Restart()
+    {
+        double rate = SampleRate, center = CenterHz;
+        string? serial = Serial;
+        try
+        {
+            Serial = Radio?.Serial ?? serial;
+            Stop();
+            Start(rate, center);
+        }
+        catch (Exception e) { Failed?.Invoke(e.Message); }
+        finally { Serial = serial; }
     }
 
     public bool BiasT { get => _biasT; set => _biasT = value; }
@@ -392,7 +450,7 @@ public sealed unsafe class LimeSdrSource : IIqSource
             {
                 if (!double.IsFinite(value) || value == _ppm) return;
                 _ppm = value;
-                if (_running && !_outOfRange) _ = LimeNative.SetLOFrequency(_dev, LimeNative.Rx, 0, LoFor(CenterHz, _ppm));
+                if (_running && !_outOfRange) _ = LimeNative.SetLOFrequency(_dev, LimeNative.Rx, (nuint)_channel, LoFor(CenterHz, _ppm));
             }
         }
     }

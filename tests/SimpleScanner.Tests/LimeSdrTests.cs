@@ -25,12 +25,24 @@ public class LimeSdrTests
     }
 
     [Fact]
-    public void TheInputsOfferedLeaveOutNoneAndTheLoopbacks()
+    public void EveryReceiveSocketOfBothChannelsIsOfferedByItsName()
     {
-        var usable = LimeSdrSource.UsableAntennas(["NONE", "LNAH", "LNAL", "LNAW", "LB1", "LB2"]);
-        Assert.Equal(new[] { "LNAH", "LNAL", "LNAW" }, usable);
-        Assert.Equal("LNAL", LimeSdrSource.DefaultAntenna(usable));
-        Assert.Equal("LNAW", LimeSdrSource.DefaultAntenna(new[] { "LNAW", "LNAH" }));      // a Mini's names
+        // LimeSuite's lists for a LimeSDR-USB's two receive channels.
+        IReadOnlyList<string> usb = ["NONE", "LNAH", "LNAL", "LNAW", "LB1", "LB2"];
+        var ports = LimeSdrSource.PortsOf([usb, usb]);
+        Assert.Equal(new[] { "RX1_H", "RX1_L", "RX1_W", "RX2_H", "RX2_L", "RX2_W" }, ports.Select(p => p.Name));
+        // Each knows its channel and LimeSuite's index for it (the loopbacks and NONE left out).
+        var rx2l = ports.Single(p => p.Name == "RX2_L");
+        Assert.Equal(1, rx2l.Channel);
+        Assert.Equal(2, rx2l.Index);
+        Assert.Equal("LNAL", rx2l.Lna);
+        Assert.Equal("RX1_L", LimeSdrSource.DefaultAntenna([.. ports.Select(p => p.Name)]));
+        // A LimeSDR Mini: one channel, its own inputs.
+        IReadOnlyList<string> mini = ["NONE", "LNAH", "LNAW"];
+        var miniPorts = LimeSdrSource.PortsOf([mini]);
+        Assert.Equal(new[] { "RX1_H", "RX1_W" }, miniPorts.Select(p => p.Name));
+        Assert.Equal("RX1_H", LimeSdrSource.DefaultAntenna(new[] { "RX1_H", "RX1_W" }));
+        Assert.Equal("RX1 Auto", LimeSdrSource.PortName(0, "Auto"));
     }
 
     [Fact]

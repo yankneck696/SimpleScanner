@@ -54,6 +54,7 @@ internal static unsafe class LimeNative
     public static delegate* unmanaged[Cdecl]<nint*, byte*, nint, int> Open;
     public static delegate* unmanaged[Cdecl]<nint, int> Close;
     public static delegate* unmanaged[Cdecl]<nint, int> Init;
+    public static delegate* unmanaged[Cdecl]<nint, byte, int> GetNumChannels;
     public static delegate* unmanaged[Cdecl]<nint, byte, nuint, byte, int> EnableChannel;
     public static delegate* unmanaged[Cdecl]<nint, double, nuint, int> SetSampleRate;
     public static delegate* unmanaged[Cdecl]<nint, byte, nuint, double*, double*, int> GetSampleRate;
@@ -107,6 +108,7 @@ internal static unsafe class LimeNative
             Open = (delegate* unmanaged[Cdecl]<nint*, byte*, nint, int>)F("LMS_Open");
             Close = (delegate* unmanaged[Cdecl]<nint, int>)F("LMS_Close");
             Init = (delegate* unmanaged[Cdecl]<nint, int>)F("LMS_Init");
+            GetNumChannels = (delegate* unmanaged[Cdecl]<nint, byte, int>)F("LMS_GetNumChannels");
             EnableChannel = (delegate* unmanaged[Cdecl]<nint, byte, nuint, byte, int>)F("LMS_EnableChannel");
             SetSampleRate = (delegate* unmanaged[Cdecl]<nint, double, nuint, int>)F("LMS_SetSampleRate");
             GetSampleRate = (delegate* unmanaged[Cdecl]<nint, byte, nuint, double*, double*, int>)F("LMS_GetSampleRate");
