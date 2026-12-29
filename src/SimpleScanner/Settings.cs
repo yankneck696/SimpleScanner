@@ -311,8 +311,11 @@ public sealed class Settings
         const string rtl = "rtl:";
         static string? Plain(string? serial) =>
             serial is not null && serial.StartsWith(rtl, StringComparison.Ordinal) ? serial[rtl.Length..] : serial;
+        RadioSerial = Plain(RadioSerial);
+        if (Radios is null) return;     // a file written with none: Lift makes the list
         foreach (var (serial, kept) in Radios.ToList())
         {
+            if (kept is null) continue;
             if (serial.StartsWith(rtl, StringComparison.Ordinal))
             {
                 Radios.Remove(serial);
@@ -325,7 +328,6 @@ public sealed class Settings
             }
             kept.TrunkPartner = Plain(kept.TrunkPartner);
         }
-        RadioSerial = Plain(RadioSerial);
     }
 
     public void Save()

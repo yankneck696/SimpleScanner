@@ -12,9 +12,9 @@ public class PlutoTests
     [Fact]
     public void UsbDescriptionsGiveModelAndSerial()
     {
-        Assert.Equal(new RadioInfo("PlutoSDR", "pluto:104473dc599300131b000b00e0b0ae5bc7"),
+        Assert.Equal(new RadioInfo("PlutoSDR", "pluto:104473dc599300131b000b00e0b0ae5bc7", RadioFamily.Pluto),
             PlutoSource.FromUsb("usb:1.4.5", "0456:b673 (Analog Devices Inc. PlutoSDR (ADALM-PLUTO)), serial=104473dc599300131b000b00e0b0ae5bc7"));
-        Assert.Equal(new RadioInfo("OpenSourceSDRLab PlutoSky R2", "pluto:abc123"),
+        Assert.Equal(new RadioInfo("OpenSourceSDRLab PlutoSky R2", "pluto:abc123", RadioFamily.Pluto),
             PlutoSource.FromUsb("usb:3.2.1", "0456:b673 (OpenSourceSDRLab PlutoSky R2), serial=abc123"));
         // An ADALM2000 is an oscilloscope, not a radio.
         Assert.Null(PlutoSource.FromUsb("usb:1.2.3", "0456:b672 (Analog Devices Inc. M2k (ADALM-2000)), serial=x"));
