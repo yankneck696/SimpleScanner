@@ -81,6 +81,11 @@ public sealed partial class Receiver : IReceiver
     private const double SettleSeconds = 0.006, LookSeconds = 0.012, LookLongestSeconds = 0.05;
     private const double SurveySettleSeconds = 0.003;
     private const int SurveyFrames = 8;
+    // A look on an RTL-SDR: each frame starts half a frame after the last, so the eight take 3.8 ms, not 6.8, and say nearly as
+    // much (with the Hann window, as 7.6 frames end to end do); and no settling beyond what the source itself has waited.
+    // On an RSP the retune itself is most of a window's time, and the DSP thread has less to spare.
+    private readonly int _surveyHop;
+    private readonly double _surveySettle;
 
     private const double ResurveySeconds = 0.2;      // Multi Monitor: how often a window with a slot held is looked over again
 
@@ -106,6 +111,29 @@ public sealed partial class Receiver : IReceiver
     private enum ScanState { Off, Survey, Stay }
     private readonly record struct Block(float[] Data, int Count, bool Retuned);
 
+    /// <summary>How much the radio's thread may get ahead of the DSP thread before blocks are dropped, in seconds of
+    /// samples. It was 512 blocks: 90 ms of an RSP at 7.68 MS/s, less than one slow update call to the radio.</summary>
+    private const double QueueSeconds = 0.5;
+
+    // The blocks the radio's thread hands the DSP thread, up to QueueSeconds of samples in all, whatever the size of the
+    // radio's blocks. One thread adds; the DSP thread takes.
+    private sealed class SampleQueue(long mostSamples)
+    {
+        public readonly BlockingCollection<Block> Blocks = new();
+        private long _samples;
+
+        /// <summary>False when it is full, or ended (it may throw then too, as BlockingCollection does).</summary>
+        public bool TryAdd(Block block)
+        {
+            if (Interlocked.Read(ref _samples) + block.Count > mostSamples) return false;
+            if (!Blocks.TryAdd(block)) return false;
+            Interlocked.Add(ref _samples, block.Count);
+            return true;
+        }
+
+        public void Taken(Block block) => Interlocked.Add(ref _samples, -block.Count);
+    }
+
     private readonly IIqSource _source;
     private readonly bool _playAudio;
     private readonly double _rate;
@@ -116,7 +144,7 @@ public sealed partial class Receiver : IReceiver
     private SlotSound[] _mixSounds = [];        // the slots' sounds for the mixer, as they stood in this block: the DSP thread's
     private readonly SlotMixer _mixer = new();
     private volatile bool _multi, _disposed;
-    private BlockingCollection<Block>? _queue;
+    private SampleQueue? _queue;
     private Thread? _thread;
     private AudioOut? _audio;
     private string? _audioDevice;
@@ -169,6 +197,7 @@ public sealed partial class Receiver : IReceiver
         first.Sound.Take(0);
         _slots = [first];
         _source.Samples += OnSamples;
+        _source.HdrChanged += PlaceAgain;
         _source.Failed += why =>
         {
             Stop();
@@ -179,6 +208,9 @@ public sealed partial class Receiver : IReceiver
         int size = 256;
         while (size < sampleRate / 1900 && size < 16384) size *= 2;
         _fft = new Fft(size);
+        bool rtl = source.Family == RadioFamily.Rtl;
+        _surveyHop = rtl ? size / 2 : size;
+        _surveySettle = rtl ? 0 : SurveySettleSeconds;
         _fftWindow = new float[size];
         double sumSquares = 0;
         for (int i = 0; i < size; i++)
@@ -568,7 +600,7 @@ public sealed partial class Receiver : IReceiver
             var slot = _slots[0];
             ConfigureLocked(slot, mode, bandwidthHz);
             // A wider filter may no longer fit where the channel sat in the span.
-            if (IsRunning && !ScanPlan.Fits(slot.OffsetHz, bandwidthHz, _source.UsableBandwidthHz)) TuneLocked(slot.FrequencyHz);
+            if (IsRunning && !ScanPlan.FitsAt(_source.CenterHz, slot.FrequencyHz, bandwidthHz, _source)) TuneLocked(slot.FrequencyHz);
         }
     }
 
@@ -605,19 +637,40 @@ public sealed partial class Receiver : IReceiver
         slot.Blocked = BandPlan.IsBlocked(hz, slot.Channel.BandwidthHz);
         slot.ResetSquelch();
         slot.ResetDigital();
-        double offset = hz - _source.CenterHz;
-        if (IsRunning && ScanPlan.Fits(offset, slot.Channel.BandwidthHz, _source.UsableBandwidthHz))
+        if (IsRunning && ScanPlan.FitsAt(_source.CenterHz, hz, slot.Channel.BandwidthHz, _source))
         {
-            slot.OffsetHz = offset;
+            slot.OffsetHz = hz - _source.CenterHz;
         }
         else
         {
-            slot.OffsetHz = ScanPlan.SingleOffsetFor(hz);
+            double center = ScanPlan.SingleCenterFor(hz, _source.HdrBelowHz);
+            slot.OffsetHz = hz - center;
             if (IsRunning) _flushUntilRetuned = true;
-            _source.Tune(hz - slot.OffsetHz);
+            _source.Tune(center);
             CutLeavingLocked();
         }
         slot.Channel.SetOffset(slot.OffsetHz);
+    }
+
+    // The radio's HDR mode was switched or its width changed, or the radio has just started and says what it has: the
+    // channel, or the scan's windows, may need the radio on another centre. Trunked systems are far above HDR mode.
+    private void PlaceAgain()
+    {
+        IReadOnlyList<ScanChannel> scan;
+        lock (_cfg)
+        {
+            if (!IsRunning || _trunk is not null) return;
+            if (_scan == ScanState.Off)
+            {
+                var slot = _slots[0];
+                if (!ScanPlan.FitsAt(_source.CenterHz, slot.FrequencyHz, slot.Channel.BandwidthHz, _source)) TuneLocked(slot.FrequencyHz);
+                return;
+            }
+            // Only a list that reaches low enough for a centre in HDR mode's range; it is in frequency order.
+            if (_scanList.Count == 0 || _scanList[0].FrequencyHz > Radio.SdrPlay.SdrPlaySource.HdrMaxHz + _source.UsableBandwidthHz) return;
+            scan = _scanList;
+        }
+        StartScan(scan);        // the scan begins again, on the new windows
     }
 
     // ---- scanning -------------------------------------------------------------------------
@@ -849,14 +902,18 @@ public sealed partial class Receiver : IReceiver
     /// </summary>
     public void StartScan(IReadOnlyList<ScanChannel> channels)
     {
+        // The plan is made before the lock: the DSP thread waits for the lock, and for a search of thousands of
+        // channels the plan took long enough (150 ms for 10 MHz, 3 s for 136-512 MHz) for blocks to be dropped.
+        var list = channels.Where(c => !BandPlan.IsBlocked(c.FrequencyHz, c.BandwidthHz)).OrderBy(c => c.FrequencyHz).ToList();
+        var plan = list.Count > 0 ? ScanPlan.Build(list, _source) : [];
         lock (_cfg)
         {
             EndScanLocked();
             EndTrunkLocked();
             if (!IsRunning) return;
-            _scanList = channels.Where(c => !BandPlan.IsBlocked(c.FrequencyHz, c.BandwidthHz)).OrderBy(c => c.FrequencyHz).ToList();
+            _scanList = list;
             if (_scanList.Count == 0) return;
-            _plan = ScanPlan.Build(_scanList, _source.UsableBandwidthHz);
+            _plan = plan;
             _skipUntil = new double[_scanList.Count];
             _avoidUntil = new long[_scanList.Count];
             for (int i = 0; i < _scanList.Count; i++)
@@ -1048,7 +1105,7 @@ public sealed partial class Receiver : IReceiver
         {
             _flushUntilRetuned = true;
             _source.Tune(w.CenterHz);
-            _surveySkip = (int)(SurveySettleSeconds * _rate);
+            _surveySkip = (int)(_surveySettle * _rate);
         }
         _scan = ScanState.Survey;
         var slots = _slots;
@@ -1131,12 +1188,15 @@ public sealed partial class Receiver : IReceiver
             _fftFill += take;
             pos += take;
             if (_fftFill < size) break;
-            _fftFill = 0;
             for (int i = 0; i < size; i++)
             {
                 _workRe[i] = _fftRe[i] * _fftWindow[i];
                 _workIm[i] = _fftIm[i] * _fftWindow[i];
             }
+            // What the next frame shares with this one.
+            _fftFill = size - _surveyHop;
+            _fftRe.AsSpan(_surveyHop).CopyTo(_fftRe);
+            _fftIm.AsSpan(_surveyHop).CopyTo(_fftIm);
             _fft.Transform(_workRe, _workIm);
             double binHz = _rate / size;
             foreach (int c in w.Channels)
@@ -1531,14 +1591,15 @@ public sealed partial class Receiver : IReceiver
         lock (_audioLock) _audio = _playAudio ? new AudioOut(ChannelReceiver.AudioRate, 2, _audioDevice) : null;
         try
         {
-            _queue = new BlockingCollection<Block>(512);
+            _queue = new SampleQueue((long)(_rate * QueueSeconds));
             var slot = _slots[0];
-            slot.OffsetHz = ScanPlan.SingleOffsetFor(slot.FrequencyHz);
+            double center = ScanPlan.SingleCenterFor(slot.FrequencyHz, _source.HdrBelowHz);
+            slot.OffsetHz = slot.FrequencyHz - center;
             slot.Channel.SetOffset(slot.OffsetHz);
             _flushUntilRetuned = false;
             slot.ResetSquelch();
             IdleSlots();
-            _source.Start(_rate, slot.FrequencyHz - slot.OffsetHz);
+            _source.Start(_rate, center);
         }
         catch
         {
@@ -1553,6 +1614,7 @@ public sealed partial class Receiver : IReceiver
         var queue = _queue;
         _thread = new Thread(() => Run(queue)) { IsBackground = true, Name = "receiver DSP", Priority = ThreadPriority.AboveNormal };
         _thread.Start();
+        if (_source.HdrBelowHz > 0) PlaceAgain();       // known only now, the first time
     }
 
     public void Stop()
@@ -1562,7 +1624,7 @@ public sealed partial class Receiver : IReceiver
         _mixer.Shaper.Restart();
         _scan = ScanState.Off;
         _source.Stop();
-        _queue?.CompleteAdding();
+        _queue?.Blocks.CompleteAdding();
         if (Thread.CurrentThread != _thread) _thread?.Join(1000);
         _thread = null;
         lock (_audioLock)
@@ -1634,16 +1696,20 @@ public sealed partial class Receiver : IReceiver
         }
     }
 
-    // Blocks of samples thrown away because the DSP thread had fallen 512 blocks behind (since the start).
+    // Blocks of samples thrown away because the DSP thread had fallen QueueSeconds behind (since the start).
     public long DroppedBlocks => Interlocked.Read(ref _dropped);
     private long _dropped;
+    /// <summary>Samples the radio has delivered since the start (one count for an I and Q pair).</summary>
+    public long SamplesReceived => Interlocked.Read(ref _received);
+    private long _received;
 
     // On the radio's thread: copy the block and hand it to the DSP thread.
     private void OnSamples(ReadOnlySpan<float> i, ReadOnlySpan<float> q, bool retuned)
     {
         var queue = _queue;
-        if (queue is null || queue.IsAddingCompleted) return;
+        if (queue is null || queue.Blocks.IsAddingCompleted) return;
         int n = i.Length;
+        Interlocked.Add(ref _received, n);
         float[] data = ArrayPool<float>.Shared.Rent(2 * n);
         i.CopyTo(data);
         q.CopyTo(data.AsSpan(n));
@@ -1662,10 +1728,11 @@ public sealed partial class Receiver : IReceiver
         }
     }
 
-    private void Run(BlockingCollection<Block> queue)
+    private void Run(SampleQueue queue)
     {
-        foreach (var block in queue.GetConsumingEnumerable())
+        foreach (var block in queue.Blocks.GetConsumingEnumerable())
         {
+            queue.Taken(block);
             long start = Stopwatch.GetTimestamp();
             try { Process(block); }
             finally { ArrayPool<float>.Shared.Return(block.Data); }
@@ -1680,7 +1747,7 @@ public sealed partial class Receiver : IReceiver
 
     /// <summary>
     /// Since the last call: the share of the time the DSP thread spent working on blocks (1 is all of it: it is falling behind)
-    /// and the longest it took over one block, in milliseconds. A block taking longer than the queue holds (512 blocks) drops
+    /// and the longest it took over one block, in milliseconds. A block taking longer than the queue holds (QueueSeconds) drops
     /// blocks; so does a share near 1. For the bench.
     /// </summary>
     public (double Busy, double SlowestMs) TakeDspTiming()

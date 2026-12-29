@@ -1,7 +1,7 @@
 # SimpleScanner
 
-A desktop communications scanner for the SDRplay RSP series of receivers, PlutoSDR-type radios
-(ADALM-PLUTO, PlutoSky R2 and kin) and RTL-SDR dongles, for Windows, macOS and Linux
+A desktop communications scanner for SDRplay RSP receivers, RTL-SDR dongles, PlutoSDR-type radios
+(ADALM-PLUTO, PlutoSky R2 and kin) and LimeSDRs, for Windows, macOS and Linux
 (.NET 10, Avalonia). Early days: an analogue receiver with a fast scan, the first five
 digital voice modes, tone squelch, several radios at once, and P25 trunked systems (Phase 1 and Phase 2).
 
@@ -46,6 +46,8 @@ talkgroups and the recent calls with what became of each.
 - Tuning by typing a frequency, by step buttons, or by rolling the mouse wheel over a digit
 - Mode, filter and step chosen from a United States band plan, or by hand
 - Squelch, a level bar, and automatic front-end gain
+- HDR mode below 2 MHz on an RSPdx or RSPdx-R2 with the simplersp driver, for AM broadcast and
+  longwave AM: on unless switched off, with a choice of width (tried on an RSPdx, not on an RSPdx-R2)
 - An EQ (six bands, with its curve) and a compressor, the same for every radio and switched on for
   each radio on its own, with presets, from a gentle speech lift to a hard 12:1 levelling
 - Tone squelch (TSQL): CTCSS, DCS and P25 NAC decoding, and per-channel tone filters
@@ -62,6 +64,7 @@ talkgroups and the recent calls with what became of each.
   for players such as VLC
 - Feeds to a server: send any radio to an Icecast server or to your Broadcastify feed (Broadcastify's
   16 kbps format fixed for you), with titles, reconnecting by itself
+- RTL-SDR dongles, alone or beside an RSP, from 0.8.0 (see "RTL-SDR dongles" below)
 - Several radios at once, each with its own display, groups and scan (see "Several radios" below)
 - Multi Monitor: a scan that finds several active channels within one tuning of the radio plays
   up to four at once, each from its own place between the speakers (see "Multi Monitor" below)
@@ -72,7 +75,7 @@ talkgroups and the recent calls with what became of each.
   720 × 420, and scrolls rather than squeezing what it shows. **Interface size** (Settings: Auto,
   80% to 125%) draws it all smaller or larger; Auto picks 90% or 80% on a small screen
 - On the Groups tab, the frequencies of the groups chosen ("In the scan"), each with a tick to take
-  it in or out of the scan. A change of tick is taken up by a running scan at once. Click a frequency
+  it in or out of the selected radio's scan. A change of tick is taken up by a running scan at once. Click a frequency
   to end the scan and tune to it, or step through the ticked ones with the ▲ ▼ arrows
 - Light and Dark: the window follows the macOS appearance, or keeps to one (Settings); the
   display stays dark like a scanner's LCD, or follows the Light look
@@ -182,8 +185,9 @@ Android workflow builds its APK. Away from home, reach the computer through a VP
 
 ### Several radios
 
-With more than one RSP plugged in, the scanner can run them together. On the Radio tab, choose a
-radio in the Receiver box and switch on "Use at start" for each one wanted; they are started at the next launch.
+With more than one radio plugged in (RSPs, RTL-SDR dongles or both), the scanner can run them together. At each
+start it lists the receivers it finds, with those used last time ticked; tick the ones wanted, and only those are run
+and shown. "Use these next time without asking" skips the list; "Ask at start" on the Radio tab brings it back.
 Each radio, the first included, runs in a helper process of its own, started and ended by the
 program (the SDRplay API gives a process one radio, and a radio whose USB link jams is restarted in
 a fresh helper, with its scan or trunk mode; switched off meanwhile, it stays off).
@@ -194,13 +198,13 @@ a fresh helper, with its scan or trunk mode; switched off meanwhile, it stays of
   selected; selecting another leaves the others' scan or trunk mode running. There is no Scan card
   with several radios: each strip has those buttons, which leaves the window room for two strips
   in Multi Monitor and the tabs. In a strip narrower than 1000 the buttons sit on its level line.
-- Each radio has its own ticked groups. The groups shown on the Groups tab are those of the radio
+- Each radio has its own ticked groups and its own "In the scan" ticks. The groups shown on the Groups tab are those of the radio
   selected, and the tab says whose they are.
 - A strip's Scan starts and stops that radio and leaves the others as they are: one can sit on a
-  fixed station while another scans or follows a trunked system. Each radio scans every ticked channel of its own groups,
+  fixed station while another scans or follows a trunked system. Each radio scans the channels ticked for it in its own groups,
   whatever the others scan: radios given the same groups both scan them.
-- A channel's own Scan tick (on Channels, and in the frequency list on Groups) is the same for
-  every radio.
+- A Scan tick changed on Groups or Channels is for the selected radio only; one changed in the
+  channel editor is for every radio.
 - Each radio keeps its own settings (antenna, gain, squelch, volume and the rest) under its serial
   number, and has a Pan slider on the Radio tab to put its sound to the left or the right.
 - The small window shows every radio's strip, each with its own buttons; a name or description
@@ -209,6 +213,21 @@ a fresh helper, with its scan or trunk mode; switched off meanwhile, it stays of
 With one radio the window is as it was, with the one large display. Another radio plugged in but not
 in use can be taken in its place at once: choose it in the Receiver box on the Radio tab and press
 "Change over to this radio now".
+
+### RTL-SDR dongles
+
+From 0.8.0 an RTL-SDR dongle works as an RSP does: it scans, searches, hunts, decodes and follows
+trunked systems, alone (the SDRplay API is then not needed) or beside an RSP. Its gain modes, AGCs,
+sample rate, tuner filter, HF reception and correction are on the Radio tab.
+
+- It watches about 2 MHz from one tuning against an RSP's 6.4, and retunes more slowly: over wide
+  ranges it scans at a little over half an RSPdx's speed on a Mac (from 0.8.1; R820T tuner), and more slowly on
+  Linux, whose own librtlsdr takes longer to retune. It does best on channels that lie close together.
+- **macOS**: nothing to install. **Windows**: give the dongle the WinUSB driver once, with
+  [Zadig](https://zadig.akeo.ie). **Linux**: the packages install librtlsdr with them.
+- Tried with a Nooelec NESDR SMArt v5 (R820T tuner) beside an RSPdx, on macOS. Reports on other
+  dongles, and on Windows and Linux, are welcome.
+- The bias T, for dongles that have one, is a switch on the Radio tab, off until you switch it on.
 
 ### The RSPduo
 
@@ -284,23 +303,26 @@ lives in the same library, so a build without the library has no D-STAR speech e
 
 ## What you need
 
-- An SDRplay RSPdx or RSPdx-R2 (other single-tuner RSPs stream too). Several can be used at once;
+- An SDRplay RSP or an RTL-SDR dongle. Among RSPs: an RSPdx or RSPdx-R2 (other single-tuner RSPs stream too). Several can be used at once;
   an RSPdx and an RSP1 together are what has been tried
 - The RSPduo works as one receiver (single-tuner mode) with its three inputs, from 0.6.0. Not yet
   tried on a real RSPduo: owners' reports are wanted (see [The RSPduo](#the-rspduo))
-- The SDRplay API 3.x, from <https://www.sdrplay.com/api/>. It is not included.
-- Or, instead or as well: a PlutoSDR-type radio (ADALM-PLUTO, OpenSourceSDRLab PlutoSky R2, Pluto+
-  and the like) on USB or the network, with libiio 0.25 or 0.26 installed. Not yet tried with a
-  radio; see "PlutoSDR and PlutoSky R2" in the Help for setting it up, its tuning range and limits.
-- Or: RTL-SDR dongles (RTL2832U), with librtlsdr installed. Not yet tried with a dongle. Two of them
-  can work one trunked site together (one holds the control channel, the other takes the calls
-  outside its 2 MHz), and the Radio tab has an editor to give each dongle its own serial number.
-  See "RTL-SDR dongles" and "A second radio" in the Help.
+- For an RSP, simplersp, an optimized driver that comes with the app (from 0.9.0), or the SDRplay API
+  3.x, from <https://www.sdrplay.com/api/>, which does not. simplersp is used on macOS and
+  Linux and the API on Windows, where it has to be installed; **RSP driver**, in the list of receivers
+  at start and on the Radio tab, changes over. For a dongle, see
+  [RTL-SDR dongles](#rtl-sdr-dongles).
+- Or, in this fork: a PlutoSDR-type radio (ADALM-PLUTO, OpenSourceSDRLab PlutoSky R2, Pluto+
+  and the like) on USB or the network, with libiio 0.25 or 0.26 installed; or a LimeSDR, with
+  LimeSuite installed. See "PlutoSDR and PlutoSky R2" and "LimeSDR" in the Help. Two radios can
+  work one trunked site together (one holds the control channel, the other takes the calls outside
+  its span; see "A second radio"), and the Radio tab has an editor to give each RTL-SDR dongle its
+  own serial number.
 
 ## Installing
 
 The packages are on the [Releases](https://github.com/kingsqueak/SimpleScanner/releases) page.
-Install the SDRplay API first, on every system.
+For an RSP on Windows, install the SDRplay API first; elsewhere it is optional.
 
 - **macOS 14 or later**: `SimpleScanner-<version>-arm64.dmg` for Apple silicon, `-x64.dmg` for an
   Intel Mac. Drag SimpleScanner to Applications. It is not notarized by Apple: the first time,
@@ -324,7 +346,7 @@ built and started by the CI, but not yet tried with a radio: reports are welcome
 
     dotnet build
     dotnet test
-    dotnet run --project src/SimpleScanner            # add "-- --start" to switch the radios on at launch
+    dotnet run --project src/SimpleScanner            # add "-- --start" to switch the radios on at launch, without asking which
     scripts/make-dmg.sh [osx-arm64|osx-x64]            # macOS app and DMG
     scripts/make-linux.sh                              # deb, rpm and Arch packages for this machine
     scripts/make-windows.sh                            # Windows program folder (Git Bash, MinGW gcc)
@@ -333,7 +355,10 @@ The native libraries are built by the first `dotnet build` on macOS and Linux (o
 Apple silicon and Intel; on Windows `scripts/make-windows.sh` builds them with MinGW's gcc); they
 need a C compiler (gcc or clang): audio output (`native/audio`, miniaudio behind a small C shim),
 digital voice (`native/digital`, P25, DMR, NXDN and D-STAR), the MP3 encoder for the streams
-(`native/encode`, LAME) and the AMBE+2 decoder (`native/ambe`). After
+(`native/encode`, LAME), the AMBE+2 decoder (`native/ambe`), the simplersp driver for RSPs
+(`native/simplersp`; a C++ compiler, and on Linux `libusb-1.0-0-dev` and `pkg-config`; left out with
+`-p:IncludeSimpleRsp=false`, or `NO_SIMPLERSP=1` for the package scripts) and, on macOS and Windows, librtlsdr with
+libusb (`native/rtlsdr`; on Linux install the system's, `librtlsdr2` or `librtlsdr0`). After
 changing C code, run that library's `build.sh` again. The packages are built by the Packages
 workflow (`.github/workflows/packages.yml`), run by hand.
 
@@ -353,8 +378,10 @@ License, version 3 or (at your option) any later version: GPL-3.0-or-later, see 
 It includes miniaudio (`native/audio/miniaudio.h`, public domain or MIT-0, its authors' choice);
 a part of RadioFoundry for the digital voice receivers (`native/digital/radiofoundry`, MIT, with an
 IMBE dequantizer from mbelib, ISC); a voice bit table from DSD in the D-STAR receiver (ISC); the
-mbelib AMBE decoders (`native/ambe/mbelib`, ISC); and the LAME MP3 encoder (`native/encode/lame`,
-LGPL-2). The app is built on Avalonia, SkiaSharp,
+mbelib AMBE decoders (`native/ambe/mbelib`, ISC); the LAME MP3 encoder (`native/encode/lame`,
+LGPL-2); [simplersp](https://github.com/kingsqueak/simplersp) with libmirisdr (`native/simplersp`,
+GPL-2.0-or-later); and librtlsdr (`native/rtlsdr/rtl-sdr`, GPL-2.0-or-later) with libusb (`native/rtlsdr/libusb`,
+LGPL-2.1-or-later). The app is built on Avalonia, SkiaSharp,
 CommunityToolkit.Mvvm and Microsoft.Data.Sqlite with SQLite, and uses the Inter typeface. Their
 notices ship with the app in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
 

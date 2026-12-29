@@ -11,7 +11,8 @@ namespace SimpleScanner.Radio.SdrPlay;
 /// An SDRplay RSP through the vendor's API 3.x (written for the RSPdx and RSPdx-R2; the other
 /// single-tuner models stream too, without antenna selection). The RSPduo is run as one receiver,
 /// in its single-tuner mode, on the tuner its chosen input belongs to (see <see cref="AntennasFor"/>).
-/// The API and its background service come from SDRplay's installer; this loads the library when first used.
+/// The API and its background service come from SDRplay's installer, or the same functions from simplersp, which comes with the
+/// app and needs no service (see <see cref="RspDrivers"/>); the library is loaded when first used.
 ///
 /// Gain: both parts are ours. The LNA state is fixed at <see cref="GainStep"/>, or with
 /// <see cref="AutoGain"/> moved by <see cref="AutoGainStep"/>. The IF gain reduction is set from the
@@ -20,6 +21,9 @@ namespace SimpleScanner.Radio.SdrPlay;
 /// it is trimmed ten times a second. The service's own IF AGC is left off: its stream of gain
 /// changes holds up retunes (measured on an RSPdx on an outdoor antenna, 2026-11-24: 400 to 500 ms
 /// for each retune and calls blocked for 1.5 s with it on, 13 ms with it off).
+///
+/// HDR mode (<see cref="Hdr"/>): an RSPdx or RSPdx-R2 through simplersp, on a centre below 2 MHz, takes the antenna past
+/// the tuner to the converter. On unless switched off.
 /// </summary>
 public sealed unsafe class SdrPlaySource : IIqSource
 {
@@ -84,7 +88,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
     private Timer? _housekeeping;
     private readonly AutoGainStep _auto = new();
     private float[] _i = [], _q = [];
-    private bool _running, _autoGain = true, _biasT, _fmNotch;
+    private bool _running, _autoGain = true, _biasT, _fmNotch, _hdr = true;
     private double _ppm;
     private int _gainStep, _activeStep, _ifGr = 40;
     private string _antenna = "Antenna A";
@@ -96,9 +100,20 @@ public sealed unsafe class SdrPlaySource : IIqSource
     private int _recovering;                        // 1 while a stalled radio is being restarted
     private long _lastRecovery;                     // when the last restart after a stall was made
     // For the log when the stream stalls: retunes since the start, how they ended, the slowest, the last.
-    private long _started, _retunes, _timeouts, _refusals, _gainUpdates, _gainTrims, _lnaSteps;
+    private long _started, _retunes, _timeouts, _refusals, _gainUpdates, _gainTrims, _lnaSteps, _slowGainCalls;
     private double _slowestCallMs;
     private string _lastRetune = "none";
+    // For a line in the log every ten minutes: how the retunes and other updates went (see RetuneStats).
+    private readonly RetuneStats _stats = new(SlowGainCallMs);
+    private long _statsSince;                       // Stopwatch ticks: the start of the time the next line covers
+    // Updates stuck slow: restart the radio (see SlowUpdateWatch).
+    private readonly SlowUpdateWatch _slowWatch = new();
+    private long _slowWindowSince;                  // Stopwatch ticks: the start of the window being counted
+    /// <summary>How often the retune line is written to the log: ten minutes, or SIMPLESCANNER_RETUNE_STATS_SECONDS
+    /// (for watching a slowdown begin; the radio helpers inherit it from the app).</summary>
+    internal TimeSpan StatsEvery { get; set; } = TimeSpan.FromSeconds(
+        double.TryParse(Environment.GetEnvironmentVariable("SIMPLESCANNER_RETUNE_STATS_SECONDS"),
+            System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double s) && s >= 1 ? s : 600);
     private double _gainDb, _lastRetuneMs, _tuneCallMs;
 
     /// <summary>
@@ -320,7 +335,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
                     throw new InvalidOperationException("Could not read the radio's settings: the API gave none for this tuner.");
                 _params = p;
                 SampleRate = sampleRate;
-                CenterHz = centerHz;
+                TuningStarting(centerHz);
                 _activeStep = Math.Min(_gainStep, MaxLnaState(centerHz));
                 _grCmd = _ifGr = Math.Clamp(_ifGr, MinIfGr, MaxIfGr);
                 TakePower();
@@ -329,6 +344,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 WriteBiasT(p, out _, out _);
                 WriteFmNotch(p, out _, out _);
                 p->DevParams->Ppm = _ppm;
+                WriteHdr(p);
                 var ch = Ch;
                 if (IsDuo && _tuner == Native.TunerA)
                     ch->RspDuoTunerParams.Tuner1AmPortSel = OnHiZ ? Native.DuoAmPortHiZ : Native.DuoAmPort50Ohm;
@@ -348,7 +364,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 fns.StreamA = &OnStream;
                 fns.StreamB = &OnStreamB;     // used in dual-tuner mode only, which is never asked for
                 fns.Event = &OnEvent;
-                _retunePending = false;
+                _retunePending = _resetConfirms = false;
                 _announceRetune = true;
                 _overloaded = false;
                 _auto.Reset();
@@ -364,12 +380,18 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 throw;
             }
             _running = true;
+            TuningStarted(centerHz);
             Volatile.Write(ref _lastStream, Stopwatch.GetTimestamp());
             _started = Stopwatch.GetTimestamp();
-            _retunes = _timeouts = _refusals = _gainUpdates = _gainTrims = _lnaSteps = 0;
+            _retunes = _timeouts = _refusals = _gainUpdates = _gainTrims = _lnaSteps = _slowGainCalls = 0;
             _slowestCallMs = 0;
             _lastRetune = "none";
+            _stats.Report(0);
+            _stats.TakeWindow();
+            _statsSince = _slowWindowSince = _started;
+            _slowWatch.Reset();
             Log($"started at {sampleRate / 1e6:0.##} MS/s, {centerHz / 1e6:0.####} MHz"
+                + (HdrSentAt(centerHz) ? $", HDR mode ({_hdrWidthKhz} kHz wide)" : "")
                 + (IsDuo ? $", {_antenna} (tuner {(_tuner == Native.TunerB ? 2 : 1)}, single-tuner mode)" : ""));
             _housekeeping = new Timer(_ => Housekeeping(), null, 100, 100);
         }
@@ -394,6 +416,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 _housekeeping = null;
             }
             timer?.Dispose();
+            ReportStats();
             // Uninit waits for the stream callback to return, so it is called outside _gate,
             // which the callback's listeners may want.
             var err = Native.Uninit(_device.Dev);
@@ -416,7 +439,12 @@ public sealed unsafe class SdrPlaySource : IIqSource
         finally { Native.UnlockDeviceApi(); }
     }
 
-    public void Dispose() => Stop();
+    public void Dispose()
+    {
+        Stop();
+        _disposed = true;
+        _tuneWake.Set();
+    }
 
     private static void EnsureApi()
     {
@@ -424,15 +452,24 @@ public sealed unsafe class SdrPlaySource : IIqSource
         {
             if (_apiOpen) return;
             Err err;
-            try { err = Native.Open(); }
+            try
+            {
+                Native.Bind();
+                err = Native.Open();
+            }
             catch (DllNotFoundException)
             {
-                throw new InvalidOperationException(
-                    "The SDRplay API is not installed. Download and install it from sdrplay.com/api, then start again.");
+                throw new InvalidOperationException(RspDrivers.Current == RspDriver.SimpleRsp
+                    ? "The simplersp driver could not be loaded. Choose the SDRplay API as the RSP driver, or install SimpleScanner again."
+                    : "The SDRplay API is not installed. Download and install it from sdrplay.com/api, then start again."
+                        + (RspDrivers.HasSimpleRsp ? " Or choose simplersp as the RSP driver." : ""));
             }
+            if (err != Err.Success && RspDrivers.Current == RspDriver.SimpleRsp)
+                throw new InvalidOperationException($"The simplersp driver did not start ({Native.ErrorText(err)}). Start SimpleScanner again.");
             if (err != Err.Success)
                 throw new InvalidOperationException(
-                    $"The SDRplay API service is not answering ({Native.ErrorText(err)}). Restart the service or the computer.");
+                    $"The SDRplay API service is not answering ({Native.ErrorText(err)}). Restart the service or the computer"
+                    + (RspDrivers.HasSimpleRsp ? ", or choose simplersp as the RSP driver." : "."));
             float version = 0;
             Native.ApiVersion(&version);
             if (version < 3.07f)
@@ -441,66 +478,227 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 throw new InvalidOperationException($"SDRplay API {version:F2} is too old; version 3.07 or later is needed.");
             }
             _apiOpen = true;
+            if (_closesAtExit) return;
+            _closesAtExit = true;
             AppDomain.CurrentDomain.ProcessExit += (_, _) =>
             {
-                if (!_skipCloseAtExit) Native.Close();      // not after a jammed radio: see HandOverStalls
+                if (_apiOpen && !_skipCloseAtExit) Native.Close();      // not after a jammed radio: see HandOverStalls
             };
+        }
+    }
+
+    private static bool _closesAtExit;
+
+    /// <summary>Close the driver in use, if it is open, and have <paramref name="change"/> choose the one loaded from now on.
+    /// Only while no RSP is in use in this process (see <see cref="RspDrivers.Use"/>).</summary>
+    internal static void ChangeDriver(Action change)
+    {
+        lock (ApiLock)
+        {
+            if (_apiOpen) Native.Close();
+            _apiOpen = false;
+            Native.Unbind();
+            change();
         }
     }
 
     // ---- controls -------------------------------------------------------------------------
 
+    // ---- retuning, on a thread of its own ------------------------------------------------------
+    //
+    // The receiver asks for a retune on its DSP thread. The API's update call usually returns in under a millisecond,
+    // but one that carries a gain change can wait about 100 ms for the radio to acknowledge it, and in streaks every
+    // such call does (measured on an RSPdx, 2026-12-15; see SlowGainCallMs). The DSP thread's
+    // queue holds about 90 ms of samples, so blocks were dropped. Tune only records the wish; the tuning thread sends it.
+    // From the wish on, samples are held back until the radio confirms the latest frequency wished for.
+
+    private readonly object _tuneLock = new();       // a leaf: _wantHz and _wantSeq together
+    private double _wantHz;                          // the latest centre wished for
+    private long _wantSeq, _sentSeq;                 // wishes made; the one last sent to the radio
+    private double _tunedHz;                         // the centre last sent to the radio (under _gate)
+    private long _sentAt;                            // when it was sent: the time-out for its confirmation counts from it
+    private readonly AutoResetEvent _tuneWake = new(false);
+    private long _tuneRestUntil;                     // Stopwatch ticks: no retune is sent before then (see SlowGainCallMs)
+
+    // Now and then the service starts holding each update that carries a gain change for up to 100 ms, and while
+    // such updates keep coming close together it goes on doing so, for seconds at a time (a scan then runs at a
+    // tenth of its speed). Nothing in its log says why. On an RSPdx (2026-12-15) the state never ended by itself
+    // with retunes 10 ms apart, nor after one retune without a gain change; three of those (about 75 ms with no
+    // gain change), or a pause of 150 ms, ended it every time. So after a slow one the tuning thread rests.
+    private const double SlowGainCallMs = 30;
+    /// <summary>The rest after a slow update with a gain change, in ms; 0 for none (for measuring).</summary>
+    internal double RestAfterSlowGainMs { get; set; } = 150;
+    private Thread? _tuneThread;
+    private volatile bool _disposed;
+
     public void Tune(double centerHz)
     {
-        lock (_gate)
+        lock (_tuneLock)
         {
-            if (!_running)
-            {
-                CenterHz = centerHz;
-                return;
-            }
-            bool farMove = Math.Abs(centerHz - CenterHz) >= 1e6;
-            var reason = Update.TunerFrf;
-            if (!IfAgc)
-            {
-                // Remember what this tuning wants, and send what the next one wanted last time along
-                // with the frequency: one update, not a gain change chasing the retune.
-                if (TakePower() is double dbfs && !FreezeIfGain)
-                {
-                    if (_grFor.Count > 4096) _grFor.Clear();
-                    _grFor[GrKey(CenterHz)] = NextIfGr(_grCmd, dbfs);
-                }
-                if (_grFor.TryGetValue(GrKey(centerHz), out int gr) && gr != _grCmd)
-                {
-                    Ch->TunerParams.Gain.GRdB = gr;
-                    _grCmd = _ifGr = gr;
-                    reason |= Update.TunerGr;
-                }
-            }
-            CenterHz = centerHz;
-            Ch->TunerParams.RfFreq.RfHz = centerHz;
+            CenterHz = _wantHz = centerHz;
             _retuneStart = Stopwatch.GetTimestamp();
+            Volatile.Write(ref _wantSeq, _wantSeq + 1);
+            if (!_running) return;                  // a start under way sends it when done (TuningStarted); a later one starts here
             _retunePending = true;
-            var err = Native.UpdateDevice(_device.Dev, _tuner, reason, UpdateExt1.None);
-            _tuneCallMs = Stopwatch.GetElapsedTime(_retuneStart).TotalMilliseconds;
-            _retunes++;
-            if ((reason & Update.TunerGr) != 0) _gainUpdates++;
-            _slowestCallMs = Math.Max(_slowestCallMs, _tuneCallMs);
-            _lastRetune = $"{centerHz / 1e6:0.###} MHz, call {_tuneCallMs:0} ms";
-            if (err != Err.Success)
+        }
+        _tuneWake.Set();
+    }
+
+    // At a start, before the radio is opened: the centre it is opened on is the latest wish.
+    private void TuningStarting(double centerHz)
+    {
+        lock (_tuneLock) CenterHz = _wantHz = centerHz;
+    }
+
+    // At a start, under _gate, once running: the radio is where it was opened. A wish made since is sent now.
+    private void TuningStarted(double centerHz)
+    {
+        bool outstanding;
+        lock (_tuneLock)
+        {
+            _tunedHz = centerHz;
+            outstanding = _wantHz != centerHz;
+            if (outstanding) _retunePending = true;
+            else Volatile.Write(ref _sentSeq, _wantSeq);
+        }
+        if (_tuneThread is null)
+        {
+            _tuneThread = new Thread(TuneLoop) { IsBackground = true, Name = "SDRplay tuning", Priority = ThreadPriority.AboveNormal };
+            _tuneThread.Start();
+        }
+        if (outstanding) _tuneWake.Set();
+    }
+
+    private void TuneLoop()
+    {
+        while (true)
+        {
+            _tuneWake.WaitOne();
+            if (_disposed) return;
+            try
             {
-                // Refused: say so anyway, or a listener waiting for the retune would wait for ever.
-                _retunePending = false;
-                _announceRetune = true;
-                _refusals++;
-                _lastRetune += $", refused {Native.ErrorText(err)}";
-                RetuneTrace?.Invoke(centerHz, _tuneCallMs, _tuneCallMs, $"refused {Native.ErrorText(err)}");
+                // Wishes made while one was being sent are taken together: only the latest is sent.
+                while (Volatile.Read(ref _wantSeq) != Volatile.Read(ref _sentSeq) && !_disposed)
+                {
+                    double rest = (Volatile.Read(ref _tuneRestUntil) - Stopwatch.GetTimestamp()) * 1000.0 / Stopwatch.Frequency;
+                    if (rest > 0)
+                    {
+                        Thread.Sleep((int)Math.Ceiling(rest));
+                        continue;
+                    }
+                    lock (_gate)
+                    {
+                        if (!_running) break;
+                        double hz;
+                        long seq;
+                        lock (_tuneLock) (hz, seq) = (_wantHz, _wantSeq);
+                        SendTune(hz, seq);
+                    }
+                }
             }
-            if (farMove) _auto.Reset();
-            // Each band has its own number of LNA states; one that does not exist here is refused. With
-            // the gain set by hand, the step set comes back on a band that has it.
-            if (!_autoGain) SetLna(Math.Min(_gainStep, MaxLnaState(centerHz)));
-            else if (_activeStep > MaxLnaState(centerHz)) SetLna(MaxLnaState(centerHz));
+            catch (Exception e) { Log($"retune failed: {e.Message}"); }
+        }
+    }
+
+    // Under _gate: send one retune to the radio.
+    private void SendTune(double centerHz, long seq)
+    {
+        bool farMove = Math.Abs(centerHz - _tunedHz) >= 1e6;
+        var reason = Update.TunerFrf;
+        var ext = UpdateExt1.None;
+        bool hdrWas = HdrSentAt(_tunedHz), hdrSentBefore = _hdrSent, hdrSwitched = false;
+        if (_hdrDirty && HasHdr)
+        {
+            // HDR mode switched, or its width: it goes with the frequency, in one update.
+            hdrSwitched = _hdrSent != _hdr;
+            WriteHdr(_params);
+            ext = UpdateExt1.RspDxHdrEnable | UpdateExt1.RspDxHdrBw;
+        }
+        bool hdrNow = HdrSentAt(centerHz);
+        if (hdrNow != hdrWas)
+        {
+            // Another way to the converter, with its own gain steps. The driver starts the stream anew for it, and marks
+            // the first block of that as it does a retune's (or as well as: not when the frequency is the same).
+            farMove = true;
+            _resetConfirms = true;
+        }
+        if (hdrSwitched)
+        {
+            // The IF gains learned below 2 MHz, and the samples measured since the last look, are the other way's.
+            _grFor.Clear();
+            TakePower();
+        }
+        else if (!IfAgc)
+        {
+            // Remember what this tuning wants, and send what the next one wanted last time along
+            // with the frequency: one update, not a gain change chasing the retune.
+            if (TakePower() is double dbfs && !FreezeIfGain)
+            {
+                if (_grFor.Count > 4096) _grFor.Clear();
+                _grFor[GrKey(_tunedHz)] = NextIfGr(_grCmd, dbfs);
+            }
+            if (_grFor.TryGetValue(GrKey(centerHz), out int gr) && gr != _grCmd)
+            {
+                Ch->TunerParams.Gain.GRdB = gr;
+                _grCmd = _ifGr = gr;
+                reason |= Update.TunerGr;
+            }
+        }
+        _tunedHz = centerHz;
+        Ch->TunerParams.RfFreq.RfHz = centerHz;
+        long callStart = Stopwatch.GetTimestamp();
+        _sentAt = callStart;
+        // Marked sent before the call: the radio may confirm it before the call returns.
+        Volatile.Write(ref _sentSeq, seq);
+        var err = Native.UpdateDevice(_device.Dev, _tuner, reason, ext);
+        _tuneCallMs = Stopwatch.GetElapsedTime(callStart).TotalMilliseconds;
+        _retunes++;
+        bool withGain = (reason & Update.TunerGr) != 0, rest = false;
+        if (withGain)
+        {
+            _gainUpdates++;
+            if (_tuneCallMs > SlowGainCallMs)
+            {
+                _slowGainCalls++;
+                rest = RestAfterSlowGainMs > 0;
+                Volatile.Write(ref _tuneRestUntil, Stopwatch.GetTimestamp() + (long)(RestAfterSlowGainMs / 1000 * Stopwatch.Frequency));
+            }
+        }
+        _stats.Retune(_tuneCallMs, withGain, rest, err != Err.Success);
+        _slowestCallMs = Math.Max(_slowestCallMs, _tuneCallMs);
+        _lastRetune = $"{centerHz / 1e6:0.###} MHz, call {_tuneCallMs:0} ms";
+        if (ext != UpdateExt1.None)
+        {
+            if (err != Err.Success) _hdrSent = hdrSentBefore;
+            Log($"HDR mode {(_hdr ? $"on ({_hdrWidthKhz} kHz wide, below 2 MHz)" : "off")}"
+                + (err == Err.Success ? "" : $": the driver refused it, {Native.ErrorText(err)}"));
+        }
+        if (err != Err.Success)
+        {
+            // Refused: say so anyway, or a listener waiting for the retune would wait for ever.
+            _refusals++;
+            _resetConfirms = false;
+            _lastRetune += $", refused {Native.ErrorText(err)}";
+            if (ConfirmIfLatest(seq))
+                RetuneTrace?.Invoke(centerHz, _tuneCallMs, _tuneCallMs, $"refused {Native.ErrorText(err)}");
+        }
+        if (farMove) _auto.Reset();
+        // Each band has its own number of LNA states; one that does not exist here is refused. With
+        // the gain set by hand, the step set comes back on a band that has it.
+        if (!_autoGain) SetLna(Math.Min(_gainStep, MaxLnaState(centerHz)));
+        else if (_activeStep > MaxLnaState(centerHz)) SetLna(MaxLnaState(centerHz));
+    }
+
+    // The retune that was sent as wish number seq is over (confirmed, refused or given up on): if no later one has
+    // been wished for, the samples flow again, the first of them saying so. True if it was the latest.
+    private bool ConfirmIfLatest(long seq)
+    {
+        lock (_tuneLock)
+        {
+            if (seq != _wantSeq) return false;
+            _retunePending = false;
+            _announceRetune = true;
+            return true;
         }
     }
 
@@ -648,7 +846,9 @@ public sealed unsafe class SdrPlaySource : IIqSource
     /// </summary>
     private Err Send(Update reason, UpdateExt1 ext, string what)
     {
+        long start = Stopwatch.GetTimestamp();
         var err = Native.UpdateDevice(_device.Dev, _tuner, reason, ext);
+        _stats.Other(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         if (err != Err.Success && _refused.Add(what))
             Log($"the API refused a change of {what} (update 0x{(uint)reason:x8}, ext 0x{(uint)ext:x8}): {Native.ErrorText(err)}");
         return err;
@@ -703,6 +903,118 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 reason = Update.Rsp2BiasTControl;
                 break;
         }
+    }
+
+    // ---- HDR mode ----------------------------------------------------------------------------
+
+    /// <summary>HDR mode is used on centres below this.</summary>
+    public const double HdrMaxHz = 2e6;
+
+    /// <summary>The widths HDR mode has, in kHz: what it passes round the centre, flat to the edges.</summary>
+    public static IReadOnlyList<int> HdrWidthsKhz { get; } = [200, 500, 1200, 1700];
+    public const int DefaultHdrWidthKhz = 1700;
+
+    /// <summary>The highest LNA state in HDR mode: its own row of the gain tables, 0 to 60 dB.</summary>
+    internal const int HdrMaxLnaState = 21;
+
+    private int _hdrWidthKhz = DefaultHdrWidthKhz;
+    private volatile bool _hdrDirty;                // switched or its width changed, and the radio not told yet
+    private volatile bool _hdrSent;                 // HDR mode as the radio was last told
+    private volatile bool _resetConfirms;           // the stream is starting anew for HDR mode: that confirms the retune too
+
+    /// <summary>
+    /// The radio has HDR mode and the driver gives it on any centre below 2 MHz (known once started): an RSPdx or
+    /// RSPdx-R2 through simplersp. SDRplay's own API has it at a few fixed centres and a 6 MHz sample rate only, so it is
+    /// not used there.
+    /// </summary>
+    public bool HasHdr => HasHdrFor(_device.HwVer, RspDrivers.Current);
+
+    internal static bool HasHdrFor(byte hwVer, RspDriver driver) =>
+        hwVer is Native.HwRspDx or Native.HwRspDxR2 && driver == RspDriver.SimpleRsp;
+
+    /// <summary>
+    /// HDR mode below 2 MHz, on unless switched off: the antenna goes past the tuner, through a low pass and an amplifier,
+    /// straight to the converter. The LNA steps are then HDR mode's own (0 to <see cref="HdrMaxLnaState"/>) and the IF gain
+    /// is a digital one. Switching it below 2 MHz starts the stream anew inside the driver (about 40 ms), as does tuning
+    /// across 2 MHz with it on.
+    /// </summary>
+    public bool Hdr
+    {
+        get => _hdr;
+        set
+        {
+            lock (_gate)
+            {
+                if (value == _hdr) return;
+                _hdr = value;
+                _hdrDirty = true;
+            }
+            TellHdr();
+        }
+    }
+
+    /// <summary>
+    /// What HDR mode passes round the centre: one of <see cref="HdrWidthsKhz"/>; anything else is the widest. With a narrow
+    /// one low down (the centre plus half the width not over 500 kHz) the radio uses its 500 kHz low pass, which keeps
+    /// medium wave off the converter.
+    /// </summary>
+    public int HdrWidthKhz
+    {
+        get => _hdrWidthKhz;
+        set
+        {
+            lock (_gate)
+            {
+                int khz = HdrWidthsKhz.Contains(value) ? value : DefaultHdrWidthKhz;
+                if (khz == _hdrWidthKhz) return;
+                _hdrWidthKhz = khz;
+                _hdrDirty = true;
+            }
+            TellHdr();
+        }
+    }
+
+    public event Action? HdrChanged;
+
+    // The change goes with a retune the receiver asks for because of it, or else by itself. Outside _gate: the handler
+    // takes the receiver's lock.
+    private void TellHdr()
+    {
+        if (!_running || !HasHdr) return;           // the start sends it
+        long before = Volatile.Read(ref _wantSeq);
+        HdrChanged?.Invoke();
+        if (Volatile.Read(ref _wantSeq) != before) return;
+        double center = CenterHz;
+        if (center >= HdrMaxHz) return;             // nothing changes there: it is sent with the next retune
+        if (_hdr != _hdrSent)
+        {
+            Tune(center);
+            return;
+        }
+        lock (_gate)
+        {
+            if (!_running || !_hdrDirty) return;
+            WriteHdr(_params);
+            if (_hdrSent && Send(Update.None, UpdateExt1.RspDxHdrBw, "HDR width") == Err.Success)
+                Log($"HDR mode {_hdrWidthKhz} kHz wide");
+        }
+    }
+
+    public bool HdrActive => _running && HdrSentAt(CenterHz);
+    public double HdrBelowHz => _hdr && HasHdr ? HdrMaxHz : 0;
+    public double HdrUsableHz => _hdrWidthKhz * 1000.0;
+
+    // With the radio told what it has been: a centre there is received in HDR mode.
+    private bool HdrSentAt(double hz) => _hdrSent && HasHdr && hz < HdrMaxHz;
+
+    /// <summary>Puts HDR mode and its width into the radio's settings; off with a driver that has it only in part. Under _gate.</summary>
+    internal void WriteHdr(DeviceParamsT* p)
+    {
+        _hdrDirty = false;
+        _hdrSent = _hdr && HasHdr;
+        if (_device.HwVer is not (Native.HwRspDx or Native.HwRspDxR2)) return;
+        p->DevParams->RspDxParams.HdrEnable = (byte)(_hdrSent ? 1 : 0);
+        p->RxChannelA->RspDxTunerParams.HdrBw = HdrWidthsKhz.ToList().IndexOf(_hdrWidthKhz);
     }
 
     // Same models as the bias T: the RSP1 has no notch.
@@ -811,6 +1123,15 @@ public sealed unsafe class SdrPlaySource : IIqSource
             Ch->TunerParams.Gain.LnaState = (byte)_activeStep;
     }
 
+    // The retune line for the log, about the time since the last one. Outside _gate: a slow update may hold it.
+    private void ReportStats()
+    {
+        long now = Stopwatch.GetTimestamp();
+        long since = Interlocked.Exchange(ref _statsSince, now);
+        if (since == 0) return;
+        if (_stats.Report(Stopwatch.GetElapsedTime(since, now).TotalMinutes) is string line) Log(line);
+    }
+
     // Ten times a second: acknowledge overload reports (the API stops reporting until we do),
     // run the automatic LNA, and give up waiting for a retune the radio never confirmed.
     private void Housekeeping()
@@ -822,6 +1143,18 @@ public sealed unsafe class SdrPlaySource : IIqSource
             ThreadPool.QueueUserWorkItem(_ => Recover(Trouble.Stalled));
             return;
         }
+        if (_running && Stopwatch.GetElapsedTime(Volatile.Read(ref _statsSince)) >= StatsEvery) ReportStats();
+        if (_running && Stopwatch.GetElapsedTime(_slowWindowSince).TotalSeconds >= SlowUpdateWatch.WindowSeconds)
+        {
+            _slowWindowSince = Stopwatch.GetTimestamp();
+            var (calls, meanMs) = _stats.TakeWindow();
+            if (_slowWatch.Look(Stopwatch.GetElapsedTime(0).TotalSeconds, calls, meanMs)
+                && Interlocked.CompareExchange(ref _recovering, 1, 0) == 0)
+            {
+                ThreadPool.QueueUserWorkItem(_ => RestartWhenSlow(calls, meanMs));
+                return;
+            }
+        }
         if (!Monitor.TryEnter(_gate)) return;
         try
         {
@@ -831,12 +1164,15 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 _overloadAckPending = false;
                 Send(Update.CtrlOverloadMsgAck, UpdateExt1.None, "overload acknowledgement");
             }
-            if (_retunePending && Stopwatch.GetElapsedTime(_retuneStart).TotalMilliseconds > RetuneTimeoutMs)
+            // Counted from when the latest wish was sent: one still waiting for the tuning thread is not late.
+            long sent = Volatile.Read(ref _sentSeq);
+            if (_retunePending && sent == Volatile.Read(ref _wantSeq)
+                && Stopwatch.GetElapsedTime(_sentAt).TotalMilliseconds > RetuneTimeoutMs && ConfirmIfLatest(sent))
             {
                 _lastRetuneMs = RetuneTimeoutMs;
-                _announceRetune = true;
-                _retunePending = false;
                 _timeouts++;
+                _resetConfirms = false;
+                _stats.TimedOut();
                 _lastRetune += ", never confirmed";
                 RetuneTrace?.Invoke(CenterHz, _tuneCallMs, RetuneTimeoutMs, "TIMEOUT");
             }
@@ -896,7 +1232,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
                 _ => "reported failed by the API",
             };
             Log($"{what}{(again ? " again" : "")} after {Stopwatch.GetElapsedTime(_started).TotalMinutes:0.#} min: "
-                + $"{_retunes} retunes ({_timeouts} never confirmed, {_refusals} refused, {_gainUpdates} with a gain change), "
+                + $"{_retunes} retunes ({_timeouts} never confirmed, {_refusals} refused, {_gainUpdates} with a gain change, {_slowGainCalls} of them slow), "
                 + $"{_gainTrims} IF gain trims, {_lnaSteps} LNA steps, slowest call {_slowestCallMs:0} ms; last retune {_lastRetune}");
             StallTrace?.Invoke(again ? $"gave up: {what} again" : $"{what}: restarting");
             double rate = SampleRate;
@@ -985,6 +1321,38 @@ public sealed unsafe class SdrPlaySource : IIqSource
         finally { Volatile.Write(ref _recovering, 0); }
     }
 
+    // The service is stuck making every update slow (see SlowUpdateWatch): stop the radio and start it again where it
+    // was, as switching it off and on does. No replug: the radio itself is well.
+    private void RestartWhenSlow(long calls, double meanMs)
+    {
+        try
+        {
+            Log($"updates slow ({calls} in {SlowUpdateWatch.WindowSeconds:0} s, {meanMs:0} ms on average): restarting the radio");
+            StallTrace?.Invoke("updates slow: restarting");
+            double rate = SampleRate;
+            StopRadio();
+            Thread.Sleep(500);
+            try
+            {
+                if (!StartIfWanted(rate, CenterHz, once: HandOverStalls))
+                {
+                    Log("switched off meanwhile: not restarted");
+                    return;
+                }
+                Log("restarted after slow updates");
+                StallTrace?.Invoke("restarted after slow updates");
+            }
+            catch (Exception e)
+            {
+                Log($"restart after slow updates failed: {e.Message}");
+                if (HandingOver("would not restart after slow updates")) return;
+                Failed?.Invoke($"The {Radio?.Model ?? "radio"} would not restart. Switch it off and on again, or unplug it and plug it back in.");
+            }
+        }
+        catch { }
+        finally { Volatile.Write(ref _recovering, 0); }
+    }
+
     private void Restarted(string how)
     {
         _lastRecovery = Stopwatch.GetTimestamp();
@@ -1033,7 +1401,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
     {
         try
         {
-            if (GCHandle.FromIntPtr((nint)context).Target is SdrPlaySource self) self.Stream(xi, xq, p, (int)numSamples);
+            if (GCHandle.FromIntPtr((nint)context).Target is SdrPlaySource self) self.Stream(xi, xq, p, (int)numSamples, reset != 0);
         }
         catch { /* an exception must not cross into the API's thread */ }
     }
@@ -1045,21 +1413,25 @@ public sealed unsafe class SdrPlaySource : IIqSource
         // Taken the same way, in case a version of the API sends a single tuner B here.
         try
         {
-            if (GCHandle.FromIntPtr((nint)context).Target is SdrPlaySource self) self.Stream(xi, xq, p, (int)numSamples);
+            if (GCHandle.FromIntPtr((nint)context).Target is SdrPlaySource self) self.Stream(xi, xq, p, (int)numSamples, reset != 0);
         }
         catch { }
     }
 
-    private void Stream(short* xi, short* xq, StreamCbParamsT* p, int n)
+    private void Stream(short* xi, short* xq, StreamCbParamsT* p, int n, bool reset)
     {
         if (_simulateStall) return;
         Volatile.Write(ref _lastStream, Stopwatch.GetTimestamp());
         if (_retunePending)
         {
-            if (p->RfChanged == 0) return;          // still the old frequency
+            // Still the old frequency; but a stream started anew for HDR mode is the new one, whether it says so or not.
+            if (p->RfChanged == 0 && !(reset && _resetConfirms)) return;
+            // A frequency the radio has reached; but if a later one has been wished for since, these samples are
+            // not from it either.
+            if (!ConfirmIfLatest(Volatile.Read(ref _sentSeq))) return;
+            _resetConfirms = false;
             _lastRetuneMs = Stopwatch.GetElapsedTime(_retuneStart).TotalMilliseconds;
-            _retunePending = false;
-            _announceRetune = true;
+            _stats.Confirmed(_lastRetuneMs);
             RetuneTrace?.Invoke(CenterHz, _tuneCallMs, _lastRetuneMs, "ok");
         }
         if (_i.Length < n)
@@ -1145,7 +1517,7 @@ public sealed unsafe class SdrPlaySource : IIqSource
         return best;
     }
 
-    private int MaxLnaState(double hz) => MaxLnaState(_device.HwVer, OnHiZ, hz);
+    private int MaxLnaState(double hz) => HdrSentAt(hz) ? HdrMaxLnaState : MaxLnaState(_device.HwVer, OnHiZ, hz);
 
     /// <summary>The highest LNA state at a frequency, from the gain tables of the API's specification
     /// (RSPdx as on Antenna A or B; <paramref name="hiZ"/>: an RSPduo on Tuner 1's Hi-Z input, whose

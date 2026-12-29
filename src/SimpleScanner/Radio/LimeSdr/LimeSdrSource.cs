@@ -23,6 +23,9 @@ namespace SimpleScanner.Radio.LimeSdr;
 public sealed unsafe class LimeSdrSource : IIqSource
 {
     /// <summary>16 times 240 kHz, as for the PlutoSDR: easy over USB 2 or 3, and a rate the channel filters take.</summary>
+    /// <summary>The kind of radio this source drives.</summary>
+    public RadioFamily Family => RadioFamily.Lime;
+
     public const double DefaultSampleRate = 3_840_000;
 
     /// <summary>Serial numbers of LimeSDRs start with this.</summary>
@@ -56,7 +59,7 @@ public sealed unsafe class LimeSdrSource : IIqSource
         string serial = fields.GetValueOrDefault("serial", "").TrimStart('0');
         if (serial.Length == 0) serial = fields.GetValueOrDefault("addr", "");
         if (serial.Length == 0) serial = fields.GetValueOrDefault("index", "0");
-        return new RadioInfo(model, Prefix + serial);
+        return new RadioInfo(model, Prefix + serial, RadioFamily.Lime);
     }
 
     // "name, key=value, key=value": the first field is the name.

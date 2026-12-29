@@ -26,6 +26,9 @@ namespace SimpleScanner.Radio.Pluto;
 public sealed unsafe class PlutoSource : IIqSource
 {
     /// <summary>16 times 240 kHz: comfortable over USB 2 and the network, and a rate the channel filters take.</summary>
+    /// <summary>The kind of radio this source drives.</summary>
+    public RadioFamily Family => RadioFamily.Pluto;
+
     public const double DefaultSampleRate = 3_840_000;
 
     /// <summary>Serial numbers of PlutoSDRs on USB start with this; those on the network are "ip:" and the address.</summary>
@@ -55,7 +58,7 @@ public sealed unsafe class PlutoSource : IIqSource
         {
             string host = HostOf(address);
             if (host.Length > 0 && Answers(host, TimeSpan.FromMilliseconds(300)))
-                found.Add(new RadioInfo("PlutoSDR", NetworkPrefix + host));
+                found.Add(new RadioInfo("PlutoSDR", NetworkPrefix + host, RadioFamily.Pluto));
         }
         return found;
     }
@@ -98,7 +101,7 @@ public sealed unsafe class PlutoSource : IIqSource
         }
         // No serial number: the USB address will do, though it changes with the socket.
         if (serial.Length == 0) serial = uri;
-        return new RadioInfo(ModelFrom(description), UsbPrefix + serial);
+        return new RadioInfo(ModelFrom(description), UsbPrefix + serial, RadioFamily.Pluto);
     }
 
     /// <summary>"PlutoSDR" for ADI's own and the many that copy its USB name; otherwise the product name the radio gives.</summary>
@@ -260,7 +263,7 @@ public sealed unsafe class PlutoSource : IIqSource
     private (string Uri, RadioInfo Info) Resolve()
     {
         if (Serial is { } s && s.StartsWith(NetworkPrefix, StringComparison.Ordinal))
-            return (s, new RadioInfo("PlutoSDR", s));
+            return (s, new RadioInfo("PlutoSDR", s, RadioFamily.Pluto));
         var usb = Iio.Scan("usb").Select(d => (d.Uri, Info: FromUsb(d.Uri, d.Description))).Where(d => d.Info is not null).ToList();
         if (Serial is { Length: > 0 } wanted)
         {
@@ -270,7 +273,7 @@ public sealed unsafe class PlutoSource : IIqSource
         }
         if (usb.Count > 0) return (usb[0].Uri, usb[0].Info!);
         foreach (string address in NetworkAddresses)
-            if (HostOf(address) is { Length: > 0 } host) return (NetworkPrefix + host, new RadioInfo("PlutoSDR", NetworkPrefix + host));
+            if (HostOf(address) is { Length: > 0 } host) return (NetworkPrefix + host, new RadioInfo("PlutoSDR", NetworkPrefix + host, RadioFamily.Pluto));
         throw new InvalidOperationException("No PlutoSDR found. Check that it is plugged in, or give its network address in the settings.");
     }
 

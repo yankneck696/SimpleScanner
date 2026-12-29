@@ -68,9 +68,12 @@ public class LimeSdrTests
     {
         Assert.True(LimeSdrSource.IsLimeSerial("lime:9060B00471B24"));
         Assert.False(LimeSdrSource.IsLimeSerial("rtl:00000001"));
-        Assert.Equal(RadioCatalog.Kind.LimeSdr, RadioCatalog.KindOf("lime:9060B00471B24"));
-        Assert.Equal(RadioCatalog.Kind.RtlSdr, RadioCatalog.KindOf("rtl:00000001"));
-        Assert.Equal(RadioCatalog.Kind.LimeSdr, RadioCatalog.Choose("lime:X").Kind);
+        Assert.Equal(RadioFamily.Lime, RadioFamilies.FromSerial("lime:9060B00471B24"));
+        Assert.Null(RadioFamilies.FromSerial("00000001"));
+        Assert.Equal(RadioFamily.Lime, RadioCatalog.FamilyOf("lime:X", []));
+        Assert.Equal(RadioFamily.Lime, RadioFamilies.Parse(RadioFamilies.ArgName(RadioFamily.Lime)));
+        Assert.Equal(LimeSdrSource.DefaultSampleRate, RadioFamilies.DefaultSampleRate(RadioFamily.Lime));
+        Assert.Equal(RadioFamily.Lime, new LimeSdrSource().Family);
     }
 
     [Fact]

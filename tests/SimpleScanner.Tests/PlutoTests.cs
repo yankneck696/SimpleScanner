@@ -63,35 +63,27 @@ public class PlutoTests
     public void AutomaticGain(int step, double dbfs, bool overloaded, int floor, int expected) =>
         Assert.Equal(expected, PlutoSource.NextStep(step, dbfs, overloaded, floor, 23));
 
-    private static readonly IReadOnlyList<RadioInfo> Rsp = [new("RSPdx", "2305012345")], None = [], Pluto = [new("PlutoSDR", "pluto:abc")];
-    private static Func<IReadOnlyList<RadioInfo>> Of(IReadOnlyList<RadioInfo> l) => () => l;
-    private static readonly Func<IReadOnlyList<RadioInfo>> Missing = () => throw new InvalidOperationException("not installed");
+    private static readonly IReadOnlyList<RadioInfo> Rsp = [new("RSPdx", "2305012345")],
+        Pluto = [new("PlutoSDR", "pluto:abc", RadioFamily.Pluto)];
 
     [Fact]
-    public void ANamedRadioKeepsItsKind()
+    public void APlutoSerialSaysItsFamily()
     {
-        Assert.Equal((RadioCatalog.Kind.Pluto, "pluto:abc"), RadioCatalog.Choose("pluto:abc", (RadioCatalog.Kind.SdrPlay, Missing), (RadioCatalog.Kind.Pluto, Missing)));
-        Assert.Equal((RadioCatalog.Kind.Pluto, "ip:10.0.0.2"), RadioCatalog.Choose("ip:10.0.0.2", (RadioCatalog.Kind.SdrPlay, Of(Rsp)), (RadioCatalog.Kind.Pluto, Of(None))));
-        Assert.Equal((RadioCatalog.Kind.SdrPlay, "2305012345"), RadioCatalog.Choose("2305012345", (RadioCatalog.Kind.SdrPlay, Missing), (RadioCatalog.Kind.Pluto, Of(Pluto))));
-        // Restarted in a new helper and not listed as free yet: still the RSP, not the PlutoSDR beside it.
-        Assert.Equal((RadioCatalog.Kind.SdrPlay, "9999"), RadioCatalog.Choose("9999", (RadioCatalog.Kind.SdrPlay, Of(None)), (RadioCatalog.Kind.Pluto, Of(Pluto))));
+        Assert.Equal(RadioFamily.Pluto, RadioFamilies.FromSerial("pluto:abc"));
+        Assert.Equal(RadioFamily.Pluto, RadioFamilies.FromSerial("ip:10.0.0.2"));
+        Assert.Null(RadioFamilies.FromSerial("2305012345"));
+        // Restarted in a new helper and not listed as free yet: still a PlutoSDR.
+        Assert.Equal(RadioFamily.Pluto, RadioCatalog.FamilyOf("ip:10.0.0.2", Rsp));
+        Assert.Equal(RadioFamily.SdrPlay, RadioCatalog.FamilyOf("2305012345", Rsp));
+        Assert.Equal(RadioFamily.Pluto, RadioFamilies.Parse("pluto"));
+        Assert.Equal("PlutoSDR", RadioFamilies.Name(RadioFamily.Pluto));
+        Assert.Equal(RadioFamily.Pluto, new PlutoSource().Family);
     }
 
     [Fact]
-    public void WithNoneNamedSdrPlayComesFirst()
+    public void PlutosAreListedBesideTheOthers()
     {
-        Assert.Equal((RadioCatalog.Kind.SdrPlay, (string?)null), RadioCatalog.Choose(null, (RadioCatalog.Kind.SdrPlay, Of(Rsp)), (RadioCatalog.Kind.Pluto, Of(Pluto))));
-        Assert.Equal((RadioCatalog.Kind.Pluto, (string?)"pluto:abc"), RadioCatalog.Choose(null, (RadioCatalog.Kind.SdrPlay, Missing), (RadioCatalog.Kind.Pluto, Of(Pluto))));
-        Assert.Equal((RadioCatalog.Kind.Pluto, (string?)"pluto:abc"), RadioCatalog.Choose(null, (RadioCatalog.Kind.SdrPlay, Of(None)), (RadioCatalog.Kind.Pluto, Of(Pluto))));
-        Assert.Equal((RadioCatalog.Kind.SdrPlay, (string?)null), RadioCatalog.Choose(null, (RadioCatalog.Kind.SdrPlay, Missing), (RadioCatalog.Kind.Pluto, Missing)));
-    }
-
-    [Fact]
-    public void ListsMergeAndSayWhyWhenNeitherIsInstalled()
-    {
-        var e = Assert.Throws<InvalidOperationException>(() => RadioCatalog.Merge((null, "SDRplay missing"), (null, "libiio missing")));
-        Assert.Equal("SDRplay missing", e.Message);
-        Assert.Single(RadioCatalog.Merge((null, "x"), (Pluto, null)));
-        Assert.Equal("RSPdx", RadioCatalog.Merge((Rsp, null), (Pluto, null))[0].Model);
+        Assert.Equal([.. Rsp, .. Pluto], RadioCatalog.List(() => Rsp, () => Pluto));
+        Assert.Equal(Pluto, RadioCatalog.List(() => throw new InvalidOperationException("SDRplay missing"), () => Pluto));
     }
 }

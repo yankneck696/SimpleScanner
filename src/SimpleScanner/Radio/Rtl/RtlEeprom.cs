@@ -3,7 +3,7 @@
 
 using System.Text;
 
-namespace SimpleScanner.Radio.RtlSdr;
+namespace SimpleScanner.Radio.Rtl;
 
 /// <summary>
 /// An RTL-SDR's serial number, read from and written to the dongle's EEPROM, in the layout osmocom's rtl_eeprom uses:
@@ -81,6 +81,33 @@ public static unsafe class RtlEeprom
         return result;
     }
 
+    /// <summary>A dongle plugged in: its place in librtlsdr's list, its USB strings, and whether another has its serial number.</summary>
+    public sealed record Dongle(uint Index, string Manufacturer, string Product, string Serial, bool SharedSerial);
+
+    /// <summary>Every RTL-SDR plugged in, in USB order. Throws <see cref="InvalidOperationException"/> when librtlsdr is not installed.</summary>
+    public static IReadOnlyList<Dongle> Dongles()
+    {
+        Ensure();
+        uint count = RtlSdrNative.GetDeviceCount();
+        var strings = new List<(string M, string P, string S)>();
+        byte* maker = stackalloc byte[256], product = stackalloc byte[256], serial = stackalloc byte[256];
+        for (uint k = 0; k < count && k < 16; k++)
+        {
+            maker[0] = product[0] = serial[0] = 0;
+            strings.Add(RtlSdrNative.GetDeviceUsbStrings(k, maker, product, serial) == 0
+                ? (RtlSdrNative.Text(maker).Trim(), RtlSdrNative.Text(product).Trim(), RtlSdrNative.Text(serial).Trim())
+                : ("", "", ""));
+        }
+        var shared = strings.Where(s => s.S.Length > 0).GroupBy(s => s.S).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+        return [.. strings.Select((s, k) => new Dongle((uint)k, s.M, s.P, s.S, shared.Contains(s.S)))];
+    }
+
+    private static void Ensure()
+    {
+        if (!RtlSdrNative.LooksInstalled())
+            throw new InvalidOperationException("librtlsdr is not installed, so RTL-SDR dongles cannot be used.");
+    }
+
     // ---- on the dongle ----------------------------------------------------------------------------
 
     /// <summary>What the dongle at this index has in its EEPROM. It must not be open in SimpleScanner or another program.</summary>
@@ -115,7 +142,7 @@ public static unsafe class RtlEeprom
 
     private static nint OpenDongle(uint index)
     {
-        RtlSdrNative.Ensure();
+        Ensure();
         nint dev;
         int r = RtlSdrNative.Open(&dev, index);
         if (r < 0 || dev == 0)

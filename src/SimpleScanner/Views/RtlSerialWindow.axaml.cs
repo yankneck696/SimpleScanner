@@ -4,7 +4,7 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
-using SimpleScanner.Radio.RtlSdr;
+using SimpleScanner.Radio.Rtl;
 
 namespace SimpleScanner.Views;
 
@@ -14,7 +14,7 @@ namespace SimpleScanner.Views;
 /// </summary>
 public partial class RtlSerialWindow : Window
 {
-    private IReadOnlyList<RtlSdrSource.Dongle> _dongles = [];
+    private IReadOnlyList<RtlEeprom.Dongle> _dongles = [];
     private bool _busy;
 
     public RtlSerialWindow()
@@ -24,7 +24,7 @@ public partial class RtlSerialWindow : Window
     }
 
     /// <summary>How a dongle is shown in the list.</summary>
-    public static string Row(RtlSdrSource.Dongle d) =>
+    public static string Row(RtlEeprom.Dongle d) =>
         $"{(d.Product.Length > 0 ? d.Product : "RTL-SDR")}   serial {(d.Serial.Length > 0 ? d.Serial : "unreadable (in use?)")}"
         + (d.SharedSerial ? "   (shared with another)" : "");
 
@@ -34,7 +34,7 @@ public partial class RtlSerialWindow : Window
     {
         try
         {
-            _dongles = RtlSdrSource.Dongles();
+            _dongles = RtlEeprom.Dongles();
             Dongles.ItemsSource = _dongles.Select(Row).ToList();
             if (_dongles.Count > 0) Dongles.SelectedIndex = 0;
             Message.Text = message ?? (_dongles.Count == 0 ? "No RTL-SDR dongle found." : "");

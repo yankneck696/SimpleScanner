@@ -54,6 +54,29 @@ public sealed class RadioSettings
     public Dictionary<string, double>? TrunkPlaces { get; set; }
     /// <summary>The radio was in trunk mode when last saved.</summary>
     public bool Trunking { get; set; }
+
+    // Kept since RTL-SDR support (0.8). A file from before has none of them, and loads as an SDRplay radio with the defaults.
+    /// <summary>The kind of radio this is, so that it is given the right helper before it is seen again.</summary>
+    public Radio.RadioFamily Family { get; set; }
+    /// <summary>The sample rate chosen, for a family that offers a choice (see <see cref="Radio.RadioFamilies.SampleRates"/>); 0 is the family's own.</summary>
+    public double SampleRate { get; set; }
+    /// <summary>An RTL-SDR's bias T. Not <see cref="BiasT"/>: before 0.8.2 a dongle had no switch for it, and could be saved with
+    /// the one of the RSP used before it. That must not put DC on its antenna.</summary>
+    public bool RtlBiasT { get; set; }
+    /// <summary>The tuner sets its own gain (an RTL-SDR's tuner AGC).</summary>
+    public bool TunerAgc { get; set; }
+    /// <summary>The digital gain loop is on (an RTL-SDR's RTL AGC).</summary>
+    public bool DigitalAgc { get; set; }
+    /// <summary>The tuner filter's width in Hz; 0 lets the radio choose.</summary>
+    public double TunerBandwidthHz { get; set; }
+    /// <summary>How a radio that has a choice receives below its tuner's range (an RTL-SDR's direct sampling); null is its default.</summary>
+    public string? HfMode { get; set; }
+    /// <summary>The tuner tunes off the centre, keeping its DC spike out (a tuner that can).</summary>
+    public bool OffsetTuning { get; set; }
+    /// <summary>HDR mode below 2 MHz, for a radio that has it (an RSPdx or RSPdx-R2 through simplersp). On unless switched off.</summary>
+    public bool Hdr { get; set; } = true;
+    /// <summary>HDR mode's width in kHz (see <see cref="Radio.SdrPlay.SdrPlaySource.HdrWidthsKhz"/>).</summary>
+    public int HdrWidthKhz { get; set; } = Radio.SdrPlay.SdrPlaySource.DefaultHdrWidthKhz;
 }
 
 /// <summary>What is kept between runs, in Application Support (macOS), ~/.local/share (Linux)
@@ -98,6 +121,11 @@ public sealed class Settings
     /// <summary>Correction for the radio's reference oscillator, in parts per million.</summary>
     public double Ppm { get; set; }
     public double LevelOffsetDb { get; set; }
+    /// <summary>Ask at each start which of the radios plugged in to use. Off: those marked for use
+    /// (<see cref="RadioSettings.Use"/>) are run without asking, as long as one of them is there.</summary>
+    public bool AskAtStart { get; set; } = true;
+    /// <summary>What works the RSPs, from the next start on; null: never chosen (see <see cref="Radio.SdrPlay.RspDrivers.For(Radio.SdrPlay.RspDriver?)"/>).</summary>
+    public Radio.SdrPlay.RspDriver? RspDriver { get; set; }
     /// <summary>Each radio's own settings, by its serial number.</summary>
     public Dictionary<string, RadioSettings> Radios { get; set; } = [];
     /// <summary>Network addresses of PlutoSDRs (a PlutoSky R2 or Pluto+ on Ethernet, say), host names or IP addresses.
@@ -209,10 +237,34 @@ public sealed class Settings
 
     /// <summary>
     /// The settings for the radio the window itself runs: its own if it has been used before; otherwise
-    /// those of the radio used last, which is what a file from before several radios holds.
+    /// those of the radio used last, which is what a file from before several radios holds. Its bias T is not
+    /// taken over by a radio known to be another: DC meant for one antenna must not reach the next.
     /// </summary>
-    public RadioSettings ForFirstRadio(string? serial) =>
-        serial is not null && Radios.TryGetValue(serial, out var r) ? r : Flat();
+    public RadioSettings ForFirstRadio(string? serial)
+    {
+        if (serial is not null && Radios.TryGetValue(serial, out var r)) return r;
+        var last = Flat();
+        if (serial is not null) last.BiasT = false;
+        return last;
+    }
+
+    /// <summary>
+    /// Mark the radios chosen at start for use, and the others that were listed not. One that was not listed (not plugged
+    /// in, or held by another program) keeps its mark. The first chosen is the window's own (see <see cref="ForFirstRadio"/>).
+    /// </summary>
+    public void Choose(IReadOnlyList<Radio.RadioInfo> listed, IReadOnlyList<Radio.RadioInfo> chosen)
+    {
+        foreach (var radio in listed)
+            if (Radios.TryGetValue(radio.Serial, out var kept)) kept.Use = false;
+        for (int k = 0; k < chosen.Count; k++)
+        {
+            string serial = chosen[k].Serial;
+            if (!Radios.ContainsKey(serial) && k == 0) Radios[serial] = ForFirstRadio(serial);
+            var entry = Entry(serial);
+            entry.Family = chosen[k].Family;
+            entry.Use = true;
+        }
+    }
 
     /// <summary>The entry for that radio, made if there is none.</summary>
     public RadioSettings Entry(string serial)
@@ -244,8 +296,36 @@ public sealed class Settings
         try { s = JsonSerializer.Deserialize<Settings>(File.ReadAllText(path ?? FilePath)) ?? new(); }
         catch (Exception e) when (e is IOException or JsonException or UnauthorizedAccessException) { s = new(); }
         s._path = path ?? FilePath;
+        s.FromOldSerials();
         s.Lift();
         return s;
+    }
+
+    /// <summary>
+    /// Before this fork took the developer's RTL-SDR support (0.10), a dongle was kept as "rtl:" and its serial number, and
+    /// no radio had a family. Now a dongle is known by its number alone, as his are; a PlutoSDR or LimeSDR by its own
+    /// number ("pluto:", "ip:", "lime:"), which says its family.
+    /// </summary>
+    internal void FromOldSerials()
+    {
+        const string rtl = "rtl:";
+        static string? Plain(string? serial) =>
+            serial is not null && serial.StartsWith(rtl, StringComparison.Ordinal) ? serial[rtl.Length..] : serial;
+        foreach (var (serial, kept) in Radios.ToList())
+        {
+            if (serial.StartsWith(rtl, StringComparison.Ordinal))
+            {
+                Radios.Remove(serial);
+                kept.Family = Radio.RadioFamily.Rtl;
+                Radios.TryAdd(serial[rtl.Length..], kept);
+            }
+            else if (kept.Family == Radio.RadioFamily.SdrPlay && Radio.RadioFamilies.FromSerial(serial) is { } family)
+            {
+                kept.Family = family;
+            }
+            kept.TrunkPartner = Plain(kept.TrunkPartner);
+        }
+        RadioSerial = Plain(RadioSerial);
     }
 
     public void Save()

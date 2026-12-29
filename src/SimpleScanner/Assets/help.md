@@ -1,15 +1,16 @@
 # Getting started
 
-SimpleScanner is a communications scanner for SDRplay RSP receivers, PlutoSDR-type radios such as the PlutoSky R2, and RTL-SDR dongles. It receives AM, narrow FM and broadcast FM, decodes five digital voice modes, keeps your channels in groups, scans them quickly, follows P25 trunked systems (Phase 1 and Phase 2), and can run several radios at once.
+SimpleScanner is a communications scanner for SDRplay RSP receivers, RTL-SDR dongles, PlutoSDR-type radios such as the PlutoSky R2, and LimeSDRs. It receives AM, narrow FM and broadcast FM, decodes five digital voice modes, keeps your channels in groups, scans them quickly, follows P25 trunked systems (Phase 1 and Phase 2), and can run several radios at once.
 
 It can also shape the sound with an EQ and a compressor, hunt the bands for signals you do not know yet and log them, and send each radio's sound to a phone or another computer on your network, or to an Icecast server or a Broadcastify feed.
 
 ## What you need
 
-- An SDRplay RSP receiver, a PlutoSDR-type radio (a PlutoSky R2, say) or an RTL-SDR dongle, and an antenna (see **Hardware**).
-- For an RSP: the SDRplay API, version 3. It is SDRplay's own software and is not part of SimpleScanner: download its installer from sdrplay.com/api and run it before the first start.
+- An SDRplay RSP receiver, an RTL-SDR dongle, a PlutoSDR-type radio (a PlutoSky R2, say) or a LimeSDR, and an antenna (see **Hardware**).
+- For an RSP: nothing more on a Mac or on Linux, where **simplersp**, a driver that comes with the app, is used. On Windows: the SDRplay API, version 3. It is SDRplay's own software and is not part of SimpleScanner: download its installer from sdrplay.com/api and run it before the first start. The other driver can be chosen in the list of receivers at start or on the **Radio** tab (see **RSP driver** under **The Radio tab**). A dongle needs neither.
+- For a dongle: nothing more on a Mac; on Windows its driver has to be set once, and on Linux there are two things to know (see **RTL-SDR dongles** under **Hardware**).
 - For a PlutoSDR: libiio 0.25 or 0.26 (see **PlutoSDR and PlutoSky R2** under **Hardware**).
-- For an RTL-SDR: librtlsdr (see **RTL-SDR dongles** under **Hardware**).
+- For a LimeSDR: LimeSuite (see **LimeSDR** under **Hardware**).
 - For the RadioReference browser only: your own radioreference.com account with a Premium subscription (see **RadioReference**).
 
 ## The first start
@@ -18,7 +19,8 @@ It can also shape the sound with an EQ and a compressor, hunt the bands for sign
 - **Windows** (10 or 11, x64): run the setup program. It installs for your user only, with no administrator password. It is not code-signed, so SmartScreen warns the first time: More info > Run anyway.
 - **Linux** (x86-64 or arm64, a Raspberry Pi 4 or 5 with 64-bit Raspberry Pi OS included): install the package for your system, for example `sudo apt install ./simplescanner_*.deb`, and start it from the menu or with `simplescanner`.
 - So far the app has been used with radios on macOS only; on Windows and Linux it is new. Reports are welcome at github.com/kingsqueak/SimpleScanner/issues.
-- Close any other SDR program first (SDRconnect, SDRuno, CubicSDR…). A radio can be used by one program at a time, and one that another program holds is not listed.
+- Close any other SDR program first (SDRconnect, SDRuno, CubicSDR…). A radio can be used by one program at a time. An RSP that another program holds is not listed; an RTL-SDR dongle is listed, but will not start.
+- At each start the app lists the receivers it finds and asks which to use: see **Choosing receivers at start** under **Several radios**.
 
 ## Hear something in five steps
 
@@ -66,18 +68,28 @@ What is used less, or takes more setting up, is in the tabs below them: **Groups
 
 ## Tune
 
-- Type a frequency in MHz and press Enter. The receiver covers 0.1 to 2000 MHz.
+- Type a frequency in MHz and press Enter. The receiver covers 0.1 to 2000 MHz (an RTL-SDR dongle, to 1766 MHz).
 - The arrow buttons move one step. **Step** sets the size; Auto uses the usual channel spacing of the band.
 - Or tune on the display's digits with the mouse wheel.
 - **Store** keeps the frequency on the display: it opens the **Channels** tab with the name box ready.
 
 ## Mode and filter
 
-- **Auto** takes the mode and filter from a United States band plan: AM on the airband, FM elsewhere.
+- **Auto** takes the mode and filter from a United States band plan: AM on the airband, the military airband, CB and below 27 MHz, FM elsewhere.
 - **AM**, **NFM** (narrow FM: public service, business, marine, weather, amateur) and **WFM** (broadcast FM) set it by hand.
 - **Stereo** receives broadcast FM in stereo when the station sends it. Mono is quieter on a weak station.
 - **Filter** is the channel filter, the row of buttons after Stereo. Use the narrow one where channels are 12.5 kHz (FM) or 8.33 kHz (AM) apart.
 - There is no SSB or CW reception.
+
+## AM broadcast and longwave
+
+- Tune in MHz: 1030 kHz is **1.03**. With Mode on **Auto** the mode here is AM.
+- On the **Radio** tab, choose the antenna socket your low-frequency antenna is on, and switch the **MW/FM notch** off: it takes out the AM broadcast band.
+- An RSPdx or RSPdx-R2 with the simplersp driver uses **HDR mode** here, and **HDR** shows under the display. Its switch and its width are on the **Radio** tab (see **The Radio tab** under **Settings**).
+- Set **Squelch** again after coming down from above 2 MHz: levels read higher in HDR mode.
+- Only AM can be received here. Many signals below 500 kHz are Morse or data (utility stations, NAVTEX, time signals) and need SSB or CW reception, which the app does not have. A navigation beacon can be heard only if it sends its Morse as a tone on an AM carrier.
+- For longwave, SimpleHPSDR suits much better: it has SSB and CW and a spectrum display, and works the same RSP receivers and RTL-SDR dongles, HDR mode included. It is free as well: github.com/kingsqueak/SimpleHPSDR. Close SimpleScanner first, or leave that radio switched off here: one program at a time can hold it.
+- Noise from motors, heat pumps, switching supplies and lights is strong at these frequencies, and HDR mode does not take it away. An antenna further from the house helps most.
 
 ## Audio and squelch
 
@@ -142,14 +154,14 @@ A stored channel is a frequency with a name and what is known about it. Channels
 
 - Tick one or several groups to show and scan. With none ticked, nothing is. **All** ticks every one; **None** unticks every one, to start again from a few.
 - The user groups, the location groups and the tag groups each have a column. The number beside a group is how many stored channels it holds.
-- **In the scan**, at the right, lists the frequencies of the ticked groups, each with a tick. Untick one to leave it out of the scan. It is the channel's own Scan tick, the same one as on Channels. A change takes effect at once, also on a running scan.
+- **In the scan**, at the right, lists the frequencies of the ticked groups, each with a tick. Untick one to leave it out of the scan. With several radios the list and its ticks are those of the radio selected: the other radios keep theirs. The ticks on Channels are the same ones. A change takes effect at once, also on a running scan.
 - Click a frequency in **In the scan** to end the scan and tune to it; the frequency the radio is on is lit. The **▲** and **▼** arrows beside the heading tune to the ticked frequency above or below in the list, going round at the ends.
 - The filter box shows only the groups and frequencies whose names hold what is typed. It changes no ticks.
 - With one radio, the line under Scan on the deck says which groups are ticked and how many frequencies are to be scanned; clicking it opens this tab.
 
 ## The Channels tab
 
-- The stored channels of the ticked groups, as a table: Scan tick, frequency, name, mode, groups and place, tag. Choosing one tunes to it.
+- The stored channels of the ticked groups, as a table: Scan tick (the selected radio's own, as on Groups), frequency, name, mode, groups and place, tag. Choosing one tunes to it.
 - **Store** keeps the frequency on the display under the name typed. With one group ticked it goes in that group; otherwise in "My channels", or where it already was.
 - **Delete** removes the selected channel.
 
@@ -160,6 +172,7 @@ A stored channel is a frequency with a name and what is known about it. Channels
 - **Filter**: type any words from the name, agency, description, tag, tone, callsign or frequency. **Group**, under it, shows one group only, or the channels in no group.
 - Click a column heading to sort; drag a heading's edge to change its width. In a window too narrow for every column, the widest are drawn narrower until it is made wider again; the widths you chose are kept.
 - Select a channel to edit its fields at the right. **Receive as** sets the mode and filter used for that channel. A change to it, to the frequency or to the tone filter takes effect at once, also on a running scan.
+- The **Scan** tick here is for every radio. A dash in the box means the radios differ, each having ticks of its own on the main window's Groups and Channels tabs; a click there unticks it for every radio, and another ticks it for every radio.
 - **Tone filter**, under the tone field, makes that channel heard only with its tone, code or NAC while **TSQL** is on. The tick beside each tone in the list does the same.
 - Select several (Shift or Command click, Shift or Ctrl click on Windows and Linux) to tick or untick them for scanning or their tone filter, delete them, or put them in a group. **Add to group** makes the group if it is new.
 - Double-click a channel to tune the radio to it.
@@ -168,7 +181,7 @@ A stored channel is a frequency with a name and what is known about it. Channels
 
 ## Export and import
 
-**Export…** in the channel editor writes everything you have stored to one file (JSON): every channel with all its fields, its groups, Scan tick and tone filter; the groups you made by name, empty ones too; and the stored trunked systems with their sites, frequencies and talkgroups, ticks included. Use it as a backup, or to take your channels to another computer. Settings, the RadioReference sign-in and what was fetched from RadioReference are not in it.
+**Export…** in the channel editor writes everything you have stored to one file (JSON): every channel with all its fields, its groups, Scan tick and tone filter; the groups you made by name, empty ones too; and the stored trunked systems with their sites, frequencies and talkgroups, ticks included. Use it as a backup, or to take your channels to another computer. Settings, the scan ticks that are one radio's own, the RadioReference sign-in and what was fetched from RadioReference are not in it.
 
 **Import…** takes such a file (or RadioReference CSV downloads; it tells them apart). It shows what the file holds and asks what to do with it:
 
@@ -450,23 +463,27 @@ TCI (Transceiver Control Interface, by Expert Electronics) lets other radio prog
 
 With more than one RSP plugged in, the scanner can run them together.
 
-## Setting it up
+## Choosing receivers at start
 
-- On the **Radio** tab, choose a radio in the **Receiver** box and switch on **Use at start**. Do this for each radio wanted.
-- Close and start the app. The radios ticked are started together from then on, whenever they are plugged in.
-- With none switched on, the radio used last is used, as with one radio.
-- With one radio running, choosing another plugged-in radio in the **Receiver** box shows that it is not running here. **Change over to this radio now** stops the one in use and runs the chosen one in its place at once, with the settings on screen.
+- The app starts with a list of the receivers it can see. Tick the ones to use and press the **Use** button. Only those are run and shown; one left unticked is not in the window, and stays free for another program.
+- The receivers used last time are already ticked.
+- **Search again** looks once more, after plugging a receiver in or closing the program that had it. Under the list the app says if SDRplay's software is not answering.
+- With no receiver found, **Open without a receiver** opens the app all the same, to work on the channels.
+- **Use these next time without asking** skips the list from then on, as long as one of those receivers is plugged in. To have the list back, switch on **Ask at start** on the **Radio** tab.
+- To use other receivers, close the app and start it again.
+- Started with `--start` (switch the receivers on at launch), the app does not ask.
+- With one radio running, choosing another plugged-in radio in the **Receiver** box shows that it is not running here. **Change over to this radio now** stops the one in use and runs the chosen one in its place at once, with the settings on screen; its groups and scan ticks are its own, if it has been used before.
 
 ## How it works
 
 - Each radio has a strip at the top of the window: power, frequency, channel, mode, level, and its own Scan, Multi, Trunk, Skip and Avoid buttons.
 - Click a strip, or the radio's name after **Controls for** above the deck, to select that radio; its strip is outlined. The Tune and Audio cards and the Groups, Channels, Search, Trunk and Radio tabs work the radio selected. There is no Scan card: each strip has its own Scan, Multi, Trunk, Skip and Avoid. Selecting another radio leaves what the others are doing (a scan, trunk mode) running. A click on the frequency of a radio that is not selected only selects it; once it is selected, its digits tune by wheel or click as the big display's do.
-- Each radio has its own ticked groups. The groups shown are those of the radio selected, and the Groups tab says whose they are.
+- Each radio has its own ticked groups and its own **In the scan** ticks. Those shown are the selected radio's, and the Groups tab says whose they are.
 - A strip's **Scan** starts and stops that radio and leaves the others as they are: one can sit on a fixed channel while another scans, or follows a trunked system (see **Trunk mode**).
-- Each radio scans every ticked channel of its own groups, whatever the other radios scan. The stored channels are common to all: give two radios the same groups and both scan them; give each its own and they divide the work as you choose.
-- A channel's own Scan tick is the same for every radio.
+- Each radio scans the channels ticked for it in its own groups, whatever the other radios scan. The stored channels are common to all: give two radios the same groups and both scan them; give each its own and they divide the work as you choose.
+- A Scan tick changed on Groups or Channels is for the selected radio only. One changed in the channel editor is for every radio.
 - Each radio keeps its own settings (antenna, gain, squelch, volume and the rest) under its serial number. **Pan** on the Radio tab puts a radio's sound to the left or the right, to tell them apart by ear.
-- Each radio runs in a helper process of its own, started and ended by the program: the SDRplay software gives a program one radio, and a radio that stops working is restarted in a fresh helper (see **Troubleshooting**).
+- Each radio runs in a helper process of its own, started and ended by the program: the SDRplay software gives a program one radio, and any radio that stops working is restarted in a fresh helper (see **Troubleshooting**).
 
 ## USB: each radio needs room on the bus
 
@@ -476,6 +493,7 @@ With more than one RSP plugged in, the scanner can run them together.
 - A USB 3 hub does not help: USB 2.0 devices on it still share the hub's single USB 2.0 link to the computer.
 - Keyboards, audio interfaces, cameras and disks on the same hub take their share too.
 - Signs of a bus that is too full: breaks or stutter in the sound, a radio that will not start or stops by itself, a scan that slows down, or trouble that appears only when the second radio is switched on.
+- An RTL-SDR dongle sends less (2.4 million samples a second), and an RSPdx and a dongle have run side by side with nothing lost, each on a USB connection of its own.
 - If it happens, move one radio to another port (on a desktop, one at the front and one at the back are often on separate controllers), or put it on a Thunderbolt dock, which has a USB controller of its own.
 
 # Listening from another device
@@ -561,13 +579,18 @@ A Broadcastify feed must be applied for and approved by Broadcastify before it c
 
 The settings of one radio: the one chosen in the **Receiver** box, which is the one selected when it is running.
 
-- **Receiver**: the radio these settings belong to, when more than one is plugged in. Choosing one that is running selects it. A radio another program is using is not listed. For one plugged in but not running, see **Change over to this radio now** under **Several radios**.
-- **Use at start**: run this radio whenever it is plugged in (see **Several radios**). Takes effect at the next start.
+- **Receiver**: the radio these settings belong to, when more than one is plugged in. Choosing one that is running selects it. An RSP another program is using is not listed; a dongle is, but will not start. For one plugged in but not running, see **Change over to this radio now** under **Several radios**.
+- **Use at start**: this radio is one to use: ticked already in the list at start, or used without asking when **Ask at start** is off (see **Several radios**). Takes effect at the next start.
+- **Ask at start**: show the list of receivers at each start. For the whole app, not one radio.
+- **RSP driver**: what works the RSP receivers, all of them; a change here takes effect when the app is next started. The list of receivers at start has the same choice, and there it takes effect at once. **SDRplay API** is SDRplay's own software, installed separately. **simplersp** is an optimized driver that comes with the app and needs nothing installed on a Mac. Until you choose, simplersp is used on a Mac and on Linux, and the SDRplay API on Windows. It has been tried on an RSPdx and an RSP1 on a Mac. The level bar can read differently with each, so check **Squelch** after changing. On Windows simplersp needs the WinUSB driver for the RSP, set with Zadig as for a dongle (see **RTL-SDR dongles** under **Hardware**), and the SDRplay API cannot use the RSP while it has that driver; this has not been tried. On Linux, plug the RSP in again after installing the package.
 - **Antenna**: the antenna socket, on models with more than one that the app can switch (see **Hardware**). The list appears once the radio has started.
+- An RTL-SDR dongle has controls of its own here: see **RTL-SDR dongles** under **Hardware**. Those below are an RSP's, except **Receiver**, **Use at start**, **Ask at start**, **RSP driver**, **Correction** and **Pan**, which every radio has.
 - **Gain (LNA step)**: front-end attenuation; 0 is the most gain. With Auto gain on, this is the most gain the scanner may use. The number of steps depends on the model and the band: a band with fewer steps uses its highest one, and the step set here comes back on bands that have it, so a scan through such a band does not lower it. Each radio keeps its own step.
 - **Auto gain**: the scanner steps the radio's front-end attenuation up on overload and back down when it clears.
-- **Correction**: frequency correction in parts per million, a tenth at a time with − and +. Leave at 0 unless signals on known frequencies all read off by the same proportion.
+- **Correction**: frequency correction in parts per million, a tenth at a time with − and + (whole parts on a dongle). Leave at 0 unless signals on known frequencies all read off by the same proportion.
 - **MW/FM notch**: switches in the radio's notch filters for the AM (medium wave, about 0.5 to 1.7 MHz) and FM (88 to 108 MHz) broadcast bands, so strong broadcast stations cannot overload it while it listens elsewhere. One switch covers both bands. Turn it off to listen to AM or FM broadcast stations.
+- **HDR mode** (RSPdx and RSPdx-R2 with the simplersp driver; shown once the radio has started): below 2 MHz the antenna goes past the tuner, straight to the converter, which copes better with strong AM broadcast and longwave stations. It is on unless you switch it off, and changes nothing above 2 MHz. While it is in use, **HDR** shows before the LNA step under the display. The LNA step then has 22 positions, 0 to 21. Levels read higher than without it (13 to 19 dB on the RSPdx it was tried on), so check **Squelch** after switching it or tuning across 2 MHz. Either makes a short gap in the sound. Turn the **MW/FM notch** off to listen to AM broadcast.
+- **HDR width**: how much HDR mode receives round the frequency: 200 kHz, 500 kHz, 1.2 MHz or 1.7 MHz. At 1.2 or 1.7 MHz the whole AM broadcast band is scanned without retuning; a narrower one takes more steps. For longwave a narrow one is better: with 200 kHz up to 400 kHz, or 500 kHz up to 250 kHz, the radio uses a filter that keeps the AM broadcast band out.
 - **Bias-T**: puts DC (about 4.7 V) on the antenna socket to power a masthead preamplifier or an active antenna. On an RSPdx it is on Antenna B only, on an RSPduo on Tuner 2 only. Leave it off unless something on that socket needs the power.
 - **Pan**: where this radio's sound sits between the left and right speaker.
 
@@ -589,11 +612,11 @@ The EQ and compressor, the same for every radio; see **EQ and compressor** under
 
 # Hardware
 
-SimpleScanner works SDRplay RSP receivers through SDRplay's API version 3, PlutoSDR-type radios through libiio, RTL-SDR dongles through librtlsdr and LimeSDRs through LimeSuite (see **PlutoSDR and PlutoSky R2**, **RTL-SDR dongles** and **LimeSDR** below). It does not work other makes of SDR (Airspy, HackRF and so on).
+SimpleScanner works SDRplay RSP receivers, through SDRplay's API version 3 or the simplersp driver that comes with it, and RTL-SDR dongles, through librtlsdr. Either kind works alone, and they can run side by side (see **Several radios**). It does not work other makes of SDR (Airspy, HackRF and so on). PlutoSDR-type radios work through libiio, and LimeSDRs through LimeSuite (see **PlutoSDR and PlutoSky R2** and **LimeSDR** below).
 
 ## The RSP models
 
-- **RSPdx** and **RSPdx-R2**: the models the app was written for. Antenna A, B and C can be chosen; bias T (on Antenna B) and the MW/FM broadcast notch are supported.
+- **RSPdx** and **RSPdx-R2**: the models the app was written for. Antenna A, B and C can be chosen; bias T (on Antenna B) and the MW/FM broadcast notch are supported. With the simplersp driver they use HDR mode below 2 MHz (see **The Radio tab** under **Settings**). HDR mode has been tried on an RSPdx, not on an RSPdx-R2.
 - **RSP1A** and **RSP1B**: one antenna socket; bias T and the MW/FM broadcast notch are supported.
 - **RSP1**: one antenna socket. It has no bias T and no notch filter.
 - **RSP2** and **RSP2pro**: received on Antenna A; the app does not switch to Antenna B or the Hi-Z port. Bias T is on Antenna B, so it is of no use here; the MW/FM broadcast notch is supported.
@@ -608,15 +631,49 @@ SimpleScanner works SDRplay RSP receivers through SDRplay's API version 3, Pluto
 - Bias T is on Tuner 2 only; it is not switched on while Tuner 1 is in use. The MW/FM broadcast notch works on every input (on Hi-Z it is the MW notch).
 - The RSPduo support follows SDRplay's API specification and has not yet been tried on a real RSPduo. If something does not work, SimpleScanner.log (in `~/Library/Logs` on macOS, in the settings folder on Windows and Linux) says what the radio offered, what it was asked for and what it refused; please send it with a report.
 
+## RTL-SDR dongles
+
+A dongle plugged into this computer is listed in the **Receiver** box beside any RSP, and scans, searches, hunts and follows trunked systems as an RSP does. The SDRplay API is not needed for it.
+
+**What to expect beside an RSP**
+
+- It watches about 2 MHz from one tuning, where an RSP watches about 6.4 MHz, and takes longer to retune. A scan or search over a wide range is slower: measured on a Mac, with an R820T tuner, at a little over half an RSPdx's speed. On Linux it is slower still, as the system's librtlsdr takes longer to retune. Give it channels that lie close together, and it keeps up well.
+- Its samples are coarser (8 bits), so strong local signals hide weak ones sooner.
+- Trunk mode suits sites whose control and voice channels lie within about 2 MHz. A call outside that takes the dongle off the control channel until it ends. **Multi** likewise plays only channels inside the 2 MHz.
+
+**Setting it up**
+
+- **Mac**: nothing to install.
+- **Windows**: the dongle needs the WinUSB driver, which SimpleScanner cannot install for it. Without any driver the dongle is not listed at all; with the television one Windows may give it, it does not start. Run Zadig (zadig.akeo.ie), choose **Options > List All Devices**, pick the dongle (often "Bulk-In, Interface (Interface 0)"), and install **WinUSB**, not libusb-win32 or libusbK. Take care to pick the dongle: the driver of whatever is picked is replaced. Then unplug the dongle, plug it in again and start SimpleScanner.
+- **Linux**: the package installs librtlsdr with it. If the dongle is listed as `rtl0`, or the app says that there is no USB permission, unplug it and plug it in again, so that the permissions that came with librtlsdr apply. If the app says that another program has it and none does, the kernel's television driver may have it: `sudo modprobe -r dvb_usb_rtl28xxu` frees it until the next start of the computer.
+- **RTL-SDR Blog V4**: needs librtlsdr 2.0.2 or later. The Mac and Windows packages have it; Debian 12 and the Raspberry Pi OS made from it have an older one, which works with other dongles.
+
+**Its controls on the Radio tab**
+
+- **Gain mode**: **Scanner auto** (the usual) sets the gain for each stretch of band by itself. **Manual** keeps the gain you set. **Tuner AGC** leaves it to the tuner chip.
+- **Gain**: in dB, more to the right. On Manual it is the gain; on Scanner auto it is the most the scanner may use.
+- **RTL AGC**: a second gain loop in the dongle's converter. Leave it off for scanning. With it or the Tuner AGC on, the gain is not known, so levels, the squelch and the scan cannot be trusted; the tab says so.
+- **Sample rate**: 2.4 MS/s is the usual. A lower one watches less at a time and loads the USB less; the top one may lose samples. A change starts the dongle again.
+- **Tuner filter**: **Automatic** follows the sample rate. A narrower one helps against strong stations close by.
+- **HF reception**: how it listens below 24 MHz, where most tuners stop. **Automatic** goes past the tuner there (direct sampling, on the Q input), unless the dongle has an upconverter of its own. This works well only on a dongle made or changed for HF.
+- **Offset tuning**: shown only for the tuners that take it.
+- **Bias-T**: puts DC on the antenna socket, to power a preamplifier there. Only dongles with the parts for it can (RTL-SDR Blog's V3 and V4, for example); on others the switch does nothing. The app cannot tell which yours is. It is off until you switch it on, is kept for that dongle alone, and goes off when the radio is switched off. Leave it off unless something on that socket needs the power: DC can harm an antenna or a device not made for it.
+
+**Two dongles** are told apart by serial number, and many are sold with the same one (00000001); with two such plugged in, only the first can be opened. **RTL-SDR serial numbers…** on the Radio tab lists the dongles and writes a new number to the one chosen, as `rtl_eeprom -s` does:
+
+- Switch off any radio in SimpleScanner using that dongle first, and close other programs that may have it.
+- Up to 11 letters, digits, '-' or '_' on most dongles (the room left after the maker's names in its EEPROM).
+- Only the serial number is changed. Unplug the dongle and plug it in again: it is then listed with its new number. A dongle without an EEPROM cannot be given one.
+
 ## What has been tried
 
-An RSPdx alone, and an RSPdx with an RSP1 as two radios, are what the app has been run with. The other models are opened the same way through the same API and should stream, but have not been tried. Reports are welcome.
+An RSPdx alone, an RSPdx with an RSP1, and an RSPdx with an RTL-SDR dongle (a Nooelec NESDR SMArt v5, with the R820T tuner) are what the app has been run with, on a Mac. Dongles with other tuners should work, but have not been tried. The other RSP models are opened the same way through the same API and should stream, but have not been tried. Reports are welcome.
 
-## Limits that apply to every model
+## Limits that apply to every radio
 
-- Coverage in the app is 0.1 to 2000 MHz, less the blocked cellular bands.
+- Coverage in the app is 0.1 to 2000 MHz, less the blocked cellular bands. An RTL-SDR dongle reaches 1766 MHz; above that it gives silence.
 - A radio can be held by one program at a time. Close other SDR programs before starting, and wait a few seconds after closing one.
-- The computer needs the SDRplay API installed and its service running. If the app says the API is not installed or its service is not answering, install it from sdrplay.com/api, or restart the service or the computer.
+- With **RSP driver** set to SDRplay API, the computer needs that API installed and its service running. If the app says the API is not installed or its service is not answering, install it from sdrplay.com/api, or restart the service or the computer.
 - Several radios at once need USB bandwidth for each (see **Several radios**).
 
 ## PlutoSDR and PlutoSky R2
@@ -633,23 +690,6 @@ Radios built like ADI's ADALM-PLUTO (an AD9363 or AD9361 behind a Zynq, running 
 - **Gain.** In 3 dB steps: step 0 is the most gain (71 dB), each step 3 dB less. Auto gain keeps the level of the samples below overload and never uses more gain than the step set. Signal levels are not calibrated as an RSP's are: use **Level offset** to match.
 - **Antenna.** RX1. RX2 is offered too where the firmware runs both receive channels (Pluto's "2r2t" mode).
 - No bias T and no broadcast notch. **PPM** corrects the radio's reference oscillator.
-
-## RTL-SDR dongles
-
-Dongles with the RTL2832U chip (the RTL-SDR Blog V3 and V4, NooElec and the rest) are worked through librtlsdr. Each runs at 2.4 MS/s: about 2 MHz is received at once.
-
-**Not yet tried with a dongle.** The RTL-SDR support was written against librtlsdr's API; reports are welcome.
-
-- **Software.** Linux: `sudo apt install librtlsdr2 rtl-sdr` (librtlsdr0 on older systems), and the DVB-T driver kept off the dongle (`rtl_test` says so if it has it). macOS: `brew install librtlsdr`. Windows: rtlsdr.dll beside SimpleScanner, and the dongle given the WinUSB driver with Zadig.
-- **In the Receiver box** each is "RTL-SDR" and its serial number. The RTL-SDR Blog's bias tee is under **Bias T**; **PPM** is in whole parts per million.
-- **Tuning range**: 24 to 1766 MHz with an R820T or R828D tuner (most dongles), up to the app's 2000 MHz with an E4000. A channel outside the range is silent.
-- **Gain** is the tuner's own steps (29 on an R820T, from 49.6 dB); auto gain keeps the level below overload and never uses more gain than the step set. Signal levels are not calibrated as an RSP's are: use **Level offset** to match.
-
-**Serial numbers.** Most dongles leave the factory with the same serial number, 00000001. Two such are told apart only by the order they were found in ("00000001#2"), which can change when they are plugged in again, and with it their settings and which is the **second radio**. **RTL-SDR serial numbers…** on the Radio tab lists the dongles and writes a new number to the one chosen, as rtl_eeprom does:
-
-- Switch off any radio in SimpleScanner using that dongle first, and close other programs that may have it.
-- Up to 11 letters, digits, '-' or '_' on most dongles (the room left after the maker's names in its EEPROM).
-- Only the serial number is changed. Unplug the dongle and plug it in again: it is then listed with its new number. A dongle without an EEPROM cannot be given one.
 
 ## LimeSDR
 
@@ -670,12 +710,17 @@ A scanner is only as good as its antenna. A discone or a wideband scanner antenn
 # Troubleshooting
 
 - **"No SDRplay radio found"**: check the cable, and that no other program (or another copy of SimpleScanner) has the radio.
-- **"The SDRplay API is not installed"**: install it from sdrplay.com/api and start again.
-- **"No RTL-SDR found"**, **"librtlsdr is not installed"** or **"Could not open the RTL-SDR"**: see **RTL-SDR dongles** under **Hardware**. `rtl_test` in a terminal shows whether the dongle can be opened.
+- **An RTL-SDR dongle is not listed**: check the cable, and on Windows that it has the WinUSB driver (see **RTL-SDR dongles** under **Hardware**).
+- **An RTL-SDR dongle stops by itself**: the message says why. `SimpleScanner.log` has more, to send in with a report: on Windows in `%LOCALAPPDATA%\SimpleScanner`, on a Mac in `~/Library/Logs`.
+- **An RTL-SDR dongle is listed but does not start**: usually another program has it. On Windows it may lack the WinUSB driver (see **RTL-SDR dongles** under **Hardware**). On Linux it may be the USB permission: unplug it and plug it in again.
+- **"No radio found"**: neither an RSP nor a dongle answered. Check the cable, and close other radio programs.
+- **"The SDRplay API is not installed"** (for an RSP; a dongle does not need it): install it from sdrplay.com/api and start again, or choose simplersp as the **RSP driver**, in the list of receivers at start or on the **Radio** tab.
 - **"No PlutoSDR found"** or **"libiio is not installed"**: see **PlutoSDR and PlutoSky R2** under **Hardware**. `iio_info -s` in a terminal shows whether libiio sees the radio. A PlutoSDR that scans in UHF but is silent in VHF needs its tuning range opened (same place).
 - **Running but silent**: check Mute, Volume, the Output device on Settings, and that the squelch mark is below the signal. Check the Antenna socket chosen on the Radio tab.
 - **The scan never stops, or stops on noise**: the squelch mark is too high, or too low. Set it just above the bar's resting level, or switch on Auto squelch.
 - **OVERLOAD shows often**: leave Auto gain on, raise the LNA step, and switch on the MW/FM broadcast notch.
+- **There is no HDR mode switch on the Radio tab**: it is there only for an RSPdx or RSPdx-R2, with **RSP driver** set to simplersp, once that radio has been switched on.
+- **The squelch stays open, or shut, after crossing 2 MHz or switching HDR mode**: levels read higher in HDR mode. Set the squelch mark again.
 - **A digital call is shown but silent**: it is encrypted (ENCRYPTED shows), or it is a kind the app shows without decoding, or this build has no AMBE+2 codec ("no voice codec").
 - **Stutter with two radios**: the USB bus is too full. See **Several radios**.
 - **A radio stops by itself after a while** (most often an original RSP1, after half an hour or more of scanning): its USB link has jammed, or the SDRplay software reports it unplugged. The app notices within a few seconds, resets the radio's USB connection, and starts it again in a fresh helper with the same settings and the same scan or trunk mode; the sound drops for about fifteen seconds, and the window stays as it was, scanning or trunking, meanwhile. Switch the radio off while this is going on and it stays off. If it stops again within a minute the app gives up and says so: unplug the radio, plug it back in, and switch it on. Each event is written to SimpleScanner.log: in `~/Library/Logs` on macOS, in the settings folder (see **Files and privacy**) on Windows and Linux. The USB reset is done on macOS only; elsewhere the radio is started again without it.
@@ -715,7 +760,7 @@ At each start the app asks GitHub which release is the latest. When a newer one 
 
 Copyright (C) 2026 KC2RGW Chris. SimpleScanner is free software under the GNU General Public License, version 3 or any later version (GPL-3.0-or-later). It comes with no warranty. The source is at github.com/kingsqueak/SimpleScanner.
 
-It builds on miniaudio (audio output), RadioFoundry and DSD (digital voice receivers), mbelib (speech decoders) and LAME (the MP3 encoder for the streams), each under its own licence, and on Avalonia for the window. Their notices are in THIRD-PARTY-NOTICES.txt, which comes with the app.
+It builds on miniaudio (audio output), RadioFoundry and DSD (digital voice receivers), mbelib (speech decoders), LAME (the MP3 encoder for the streams), and librtlsdr with libusb (RTL-SDR dongles), each under its own licence, and on Avalonia for the window. Their notices are in THIRD-PARTY-NOTICES.txt, which comes with the app.
 
 The AMBE and AMBE+2 speech decoders may be covered by patents in some countries: see the README.
 

@@ -3,78 +3,76 @@
 
 using SimpleScanner.Radio.LimeSdr;
 using SimpleScanner.Radio.Pluto;
-using SimpleScanner.Radio.RtlSdr;
+using SimpleScanner.Radio.Rtl;
 using SimpleScanner.Radio.SdrPlay;
 
 namespace SimpleScanner.Radio;
 
-/// <summary>
-/// Every kind of radio the scanner works, in one list: SDRplay RSPs (through SDRplay's API), PlutoSDRs (through libiio),
-/// RTL-SDR dongles (through librtlsdr) and LimeSDRs (through LimeSuite). A radio's serial number says which kind it is:
-/// "pluto:" or "ip:" a PlutoSDR, "rtl:" an RTL-SDR, "lime:" a LimeSDR, anything else an SDRplay radio.
-/// </summary>
+/// <summary>What a look for radios found, and why a family could not be asked, for each that could not.</summary>
+public sealed record RadioSearch(IReadOnlyList<RadioInfo> Radios, IReadOnlyList<string> Trouble);
+
+/// <summary>Every kind of radio in one place: the radios plugged in, of all families, and a source for any of them.</summary>
 public static class RadioCatalog
 {
-    /// <summary>The kinds of radio there are, in the order they are offered.</summary>
-    public enum Kind { SdrPlay, Pluto, RtlSdr, LimeSdr }
-
-    public static Kind KindOf(string serial) =>
-        PlutoSource.IsPlutoSerial(serial) ? Kind.Pluto : RtlSdrSource.IsRtlSerial(serial) ? Kind.RtlSdr
-        : LimeSdrSource.IsLimeSerial(serial) ? Kind.LimeSdr : Kind.SdrPlay;
-
-    private static readonly (Kind Kind, Func<IReadOnlyList<RadioInfo>> List)[] Listers =
-    [
-        (Kind.SdrPlay, SdrPlaySource.ListRadios),
-        (Kind.Pluto, PlutoSource.ListRadios),
-        (Kind.RtlSdr, RtlSdrSource.ListRadios),
-        (Kind.LimeSdr, LimeSdrSource.ListRadios),
-    ];
+    // Every family, in the order their radios are offered: SDRplay's, RTL-SDR dongles, PlutoSDRs, LimeSDRs.
+    private static readonly Func<IReadOnlyList<RadioInfo>>[] Families =
+        [SdrPlaySource.ListRadios, RtlCatalog.ListRadios, PlutoSource.ListRadios, LimeSdrSource.ListRadios];
 
     /// <summary>
-    /// The radios plugged in (or on the network) and free now, SDRplay's first. A kind whose software is not installed is
-    /// left out; with none installed, throws SDRplay's message, as before there were other kinds.
+    /// The radios free to open, SDRplay's first. A family whose software is missing or not answering is left out,
+    /// so it does not hide the other's radios. Throws <see cref="InvalidOperationException"/> only when no family
+    /// could be asked, saying why for each.
     /// </summary>
-    public static IReadOnlyList<RadioInfo> ListRadios() => Merge([.. Listers.Select(l => Try(l.List))]);
+    public static IReadOnlyList<RadioInfo> ListRadios() => List(Families);
 
-    internal static IReadOnlyList<RadioInfo> Merge(params (IReadOnlyList<RadioInfo>? Radios, string? Error)[] kinds)
+    /// <summary>The radios free to open, as <see cref="ListRadios"/> has them, with what was wrong with any family
+    /// that could not be asked. Does not throw for that.</summary>
+    public static RadioSearch Search() => Search(Families);
+
+    /// <summary>The radios each lister finds, in order; see <see cref="ListRadios"/>.</summary>
+    internal static IReadOnlyList<RadioInfo> List(params Func<IReadOnlyList<RadioInfo>>[] families)
     {
-        if (kinds.All(k => k.Radios is null)) throw new InvalidOperationException(kinds.Select(k => k.Error).FirstOrDefault(e => e is not null));
-        return [.. kinds.SelectMany(k => k.Radios ?? [])];
+        var (found, trouble) = Search(families);
+        if (families.Length > 0 && trouble.Count == families.Length) throw new InvalidOperationException(string.Join(" ", trouble));
+        return found;
     }
 
-    private static (IReadOnlyList<RadioInfo>?, string?) Try(Func<IReadOnlyList<RadioInfo>> list)
+    internal static RadioSearch Search(params Func<IReadOnlyList<RadioInfo>>[] families)
     {
-        try { return (list(), null); }
-        catch (InvalidOperationException e) { return (null, e.Message); }
-    }
-
-    /// <summary>
-    /// Which kind of source opens the radio with this serial number. A radio named keeps its kind even when it is not listed
-    /// just then (one restarted in a new helper may not be free yet). With none named: the first kind, in
-    /// <paramref name="kinds"/>' order, with a radio listed (an SDRplay radio picks its own; another kind its first), else
-    /// SDRplay's (whose start then says what is wrong).
-    /// </summary>
-    internal static (Kind Kind, string? Serial) Choose(string? serial, params (Kind Kind, Func<IReadOnlyList<RadioInfo>> List)[] kinds)
-    {
-        if (serial is { Length: > 0 }) return (KindOf(serial), serial);
-        foreach (var (kind, list) in kinds)
-            if (Try(list).Item1 is { Count: > 0 } radios) return (kind, kind == Kind.SdrPlay ? null : radios[0].Serial);
-        return (Kind.SdrPlay, null);
-    }
-
-    /// <summary>
-    /// A source for the radio with this serial number (null: the first found), and the sample rate to run it at.
-    /// With <paramref name="any"/> another SDRplay radio is taken when that one is not there; without, a start fails then.
-    /// </summary>
-    public static (IIqSource Source, double SampleRate) Create(string? serial, bool any = false, bool helper = false)
-    {
-        var (kind, chosen) = Choose(serial, Listers);
-        return kind switch
+        var found = new List<RadioInfo>();
+        var trouble = new List<string>();
+        foreach (var family in families)
         {
-            Kind.Pluto => (new PlutoSource { Serial = chosen }, PlutoSource.DefaultSampleRate),
-            Kind.RtlSdr => (new RtlSdrSource { Serial = chosen }, RtlSdrSource.DefaultSampleRate),
-            Kind.LimeSdr => (new LimeSdrSource { Serial = chosen }, LimeSdrSource.DefaultSampleRate),
-            _ => (new SdrPlaySource { Serial = chosen, OnlyThisRadio = !any && chosen is not null, HandOverStalls = helper }, Receiver.DefaultSampleRate),
-        };
+            try { found.AddRange(family()); }
+            // A library that will not load (missing, too old, or built for another processor, such as an Intel copy
+            // left on an Apple silicon Mac) hides its own family only.
+            catch (Exception e) when (e is InvalidOperationException or DllNotFoundException or EntryPointNotFoundException
+                or BadImageFormatException)
+            {
+                trouble.Add(e.Message);
+            }
+        }
+        return new(found, trouble);
     }
+
+    /// <summary>
+    /// A source for a radio of that family. <paramref name="serial"/>: the one to open (null: the first of the family
+    /// found). <paramref name="onlyThisRadio"/>: fail rather than open another when that one is not there.
+    /// <paramref name="handOverStalls"/>: a radio that jams asks for a new helper (an RSP; see <see cref="SdrPlaySource.HandOverStalls"/>).
+    /// </summary>
+    /// <returns>The source, and a way to be told when it asks for a new helper (null when it never does).</returns>
+    public static (IIqSource Source, Action<Action<string>>? HandOver) Create(RadioFamily family, string? serial,
+        bool onlyThisRadio = false, bool handOverStalls = false)
+    {
+        family = RadioFamilies.FromSerial(serial) ?? family;
+        if (family == RadioFamily.Rtl) return (new RtlSdrSource { Serial = serial, OnlyThisRadio = onlyThisRadio }, null);
+        if (family == RadioFamily.Pluto) return (new PlutoSource { Serial = serial }, null);
+        if (family == RadioFamily.Lime) return (new LimeSdrSource { Serial = serial }, null);
+        var sdr = new SdrPlaySource { Serial = serial, OnlyThisRadio = onlyThisRadio, HandOverStalls = handOverStalls };
+        return (sdr, handOverStalls ? ask => sdr.HandOver += ask : null);
+    }
+
+    /// <summary>The family of the radio with that serial number in a list, if it is there.</summary>
+    public static RadioFamily? FamilyOf(string? serial, IEnumerable<RadioInfo> radios) =>
+        serial is null ? null : radios.FirstOrDefault(r => r.Serial == serial)?.Family ?? RadioFamilies.FromSerial(serial);
 }

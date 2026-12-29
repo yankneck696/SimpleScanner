@@ -2,73 +2,33 @@
 // SPDX-FileCopyrightText: 2026 KC2RGW Chris
 
 using SimpleScanner.Radio;
-using SimpleScanner.Radio.RtlSdr;
+using SimpleScanner.Radio.Rtl;
 
 namespace SimpleScanner.Tests;
 
-/// <summary>The RTL-SDR source's own arithmetic and naming, and where the catalog sends an RTL-SDR. No dongle in here.</summary>
+/// <summary>The RTL-SDR serial number editor's reading and writing of a dongle's EEPROM, and old settings. No dongle in here.</summary>
 public class RtlSdrTests
 {
     [Fact]
-    public void DonglesWithTheSameSerialAreToldApartInUsbOrder()
+    public void OldRtlSerialsAreTakenOverAsTheDevelopersAre()
     {
-        Assert.Equal(["rtl:00000001", "rtl:00000001#2", "rtl:SCAN2", "rtl:00000001#3", "rtl:?"],
-            RtlSdrSource.IdsFor(["00000001", "00000001", "SCAN2", "00000001", ""]));
-        Assert.True(RtlSdrSource.IsRtlSerial("rtl:00000001#2"));
-        Assert.False(RtlSdrSource.IsRtlSerial("pluto:abc"));
-        Assert.Equal(RadioCatalog.Kind.RtlSdr, RadioCatalog.KindOf("rtl:SCAN2"));
-    }
-
-    private static RtlSdrSource.Dongle D(uint k, string id, string serial) => new(k, id, "Realtek", "RTL2838UHIDIR", serial, false);
-
-    [Fact]
-    public void TheSecondOfTwoWithTheSameSerialFindsTheOneThatIsFree()
-    {
-        // On Windows a dongle open in the other helper cannot even be read: its serial number comes back empty.
-        var whileFirstIsOpen = new[] { D(0, "rtl:?", ""), D(1, "rtl:00000001", "00000001") };
-        Assert.Equal([1u, 0u], RtlSdrSource.Candidates(whileFirstIsOpen, "rtl:00000001#2").Select(d => d.Index));
-        // Both readable: the one named first, then the other of that number.
-        var both = new[] { D(0, "rtl:00000001", "00000001"), D(1, "rtl:00000001#2", "00000001") };
-        Assert.Equal([1u, 0u], RtlSdrSource.Candidates(both, "rtl:00000001#2").Select(d => d.Index));
-        Assert.Equal([0u, 1u], RtlSdrSource.Candidates(both, "rtl:00000001").Select(d => d.Index));
-        // Serial numbers of their own: only that one (and those unread), never another's.
-        var own = new[] { D(0, "rtl:TRUNK1", "TRUNK1"), D(1, "rtl:TRUNK2", "TRUNK2"), D(2, "rtl:?", "") };
-        Assert.Equal([1u, 2u], RtlSdrSource.Candidates(own, "rtl:TRUNK2").Select(d => d.Index));
-        Assert.Empty(RtlSdrSource.Candidates([D(0, "rtl:TRUNK1", "TRUNK1")], "rtl:TRUNK2"));
-        Assert.Equal(3, RtlSdrSource.Candidates(own, null).Count);
-    }
-
-    [Fact]
-    public void TunerRanges()
-    {
-        Assert.Equal((24e6, 1766e6), RtlSdrSource.RangeOf(5));     // R820T
-        Assert.Equal((24e6, 1766e6), RtlSdrSource.RangeOf(6));     // R828D (Blog V4)
-        Assert.Equal((52e6, 2200e6), RtlSdrSource.RangeOf(1));     // E4000
-        Assert.Equal("R820T", RtlSdrSource.TunerName(5));
-        Assert.Equal(0, RtlSdrSource.DefaultSampleRate % 240_000);
-    }
-
-    // An R820T's gains, most first, in tenths of a dB.
-    private static readonly int[] R820t = [.. new[] { 0, 9, 14, 27, 37, 77, 87, 125, 144, 157, 166, 197, 207, 229, 254, 280, 297, 328, 338, 364, 372, 386, 402, 421, 434, 439, 445, 480, 496 }.OrderDescending()];
-
-    [Theory]
-    [InlineData(5, -30, false, 0, 5)]       // on the set point
-    [InlineData(0, -20, false, 0, 7)]       // 10 dB too strong: from 49.6 dB to 38.6, the first step 10 dB down
-    [InlineData(5, -50, false, 0, 4)]       // weak: one step more gain
-    [InlineData(5, -50, false, 5, 5)]       // never more gain than the step set
-    [InlineData(27, -30, true, 0, 28)]      // overload: three steps less, within the table
-    public void AutomaticGainOverTheTunersOwnSteps(int step, double dbfs, bool overloaded, int floor, int expected) =>
-        Assert.Equal(expected, RtlSdrSource.NextStep(step, dbfs, overloaded, floor, R820t));
-
-    [Fact]
-    public void ARtlSerialOpensAnRtlSdr()
-    {
-        IReadOnlyList<RadioInfo> none = [], rtl = [new("RTL-SDR", "rtl:00000001")];
-        Func<IReadOnlyList<RadioInfo>> Of(IReadOnlyList<RadioInfo> l) => () => l;
-        Assert.Equal((RadioCatalog.Kind.RtlSdr, (string?)"rtl:SCAN2"), RadioCatalog.Choose("rtl:SCAN2", (RadioCatalog.Kind.SdrPlay, Of(none))));
-        Assert.Equal((RadioCatalog.Kind.RtlSdr, (string?)"rtl:00000001"),
-            RadioCatalog.Choose(null, (RadioCatalog.Kind.SdrPlay, Of(none)), (RadioCatalog.Kind.Pluto, Of(none)), (RadioCatalog.Kind.RtlSdr, Of(rtl))));
-        Assert.Equal(2, RadioCatalog.Merge((null, "a"), (null, "b"), (rtl, null), (rtl, null)).Count);
+        var s = new Settings { RadioSerial = "rtl:00000004" };
+        s.Radios["rtl:00000004"] = new RadioSettings { TrunkPartner = "rtl:00000001", Ppm = 3 };
+        s.Radios["rtl:00000001"] = new RadioSettings();
+        s.Radios["lime:9060B00472A22"] = new RadioSettings { TrunkPartner = "rtl:00000004" };
+        s.Radios["pluto:abc"] = new RadioSettings();
+        s.Radios["2305012345"] = new RadioSettings();
+        s.FromOldSerials();
+        Assert.Equal("00000004", s.RadioSerial);
+        Assert.Equal(RadioFamily.Rtl, s.Radios["00000004"].Family);
+        Assert.Equal("00000001", s.Radios["00000004"].TrunkPartner);
+        Assert.Equal(3, s.Radios["00000004"].Ppm);
+        Assert.Equal(RadioFamily.Rtl, s.Radios["00000001"].Family);
+        Assert.Equal(RadioFamily.Lime, s.Radios["lime:9060B00472A22"].Family);
+        Assert.Equal("00000004", s.Radios["lime:9060B00472A22"].TrunkPartner);
+        Assert.Equal(RadioFamily.Pluto, s.Radios["pluto:abc"].Family);
+        Assert.Equal(RadioFamily.SdrPlay, s.Radios["2305012345"].Family);
+        Assert.DoesNotContain(s.Radios.Keys, k => k.StartsWith("rtl:", StringComparison.Ordinal));
     }
 
     // An EEPROM as a stock dongle has it: Realtek, RTL2838UHIDIR, serial 00000001 (rtl_eeprom's "realtek_oem").

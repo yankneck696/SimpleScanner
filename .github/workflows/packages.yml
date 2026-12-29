@@ -35,8 +35,11 @@ jobs:
         with:
           dotnet-version: '10.0.x'
       - name: Run the tests
-        # The native libraries are built by the first build (native/*/build.sh).
-        run: dotnet test -c Release
+        # The native libraries are built by the first build (native/*/build.sh); simplersp needs libusb's headers.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libusb-1.0-0-dev pkg-config
+          dotnet test -c Release
 
   linux:
     if: ${{ !inputs.windows_only }}
@@ -105,17 +108,42 @@ jobs:
             while read -r f; do LD_LIBRARY_PATH=$(dirname "$f") ldd "$f" 2>/dev/null | sed "s|^|$f: |"; done |
             grep 'not found' | grep -v 'liblttng-ust' | sort -u || true)
           [ -z "$missing" ] || { echo "$missing"; exit 1; }
+      - name: Check librtlsdr came with it
+        run: ldconfig -p | grep librtlsdr && ldconfig -p | grep libusb-1.0
       - name: Start it under a virtual display
         run: |
           apt-get install -y --no-install-recommends xvfb xauth
           export HOME=$(mktemp -d)
           set +e
-          timeout 30 xvfb-run -a simplescanner > run.log 2>&1
+          timeout 30 xvfb-run -a simplescanner --no-chooser > run.log 2>&1
           code=$?
           set -e
           tail -40 run.log
           # 124: still running when the timeout stopped it, which is the pass.
           [ "$code" -eq 124 ] || { echo "simplescanner exited with $code"; exit 1; }
+
+  # The rpm and the Arch package install with the system's own tools, and bring librtlsdr with them.
+  rpm-arch:
+    if: ${{ !inputs.windows_only }}
+    needs: linux
+    runs-on: ubuntu-26.04
+    strategy:
+      matrix:
+        include:
+          - image: fedora:latest
+            install: dnf install -y ./dist/simplescanner-*.x86_64.rpm
+          - image: archlinux:latest
+            install: pacman -Syu --noconfirm && pacman -U --noconfirm ./dist/simplescanner-*-x86_64.pkg.tar.zst
+    container: ${{ matrix.image }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: simplescanner-linux-X64
+          path: dist
+      - name: Install it
+        run: ${{ matrix.install }}
+      - name: Check librtlsdr came with it
+        run: ldconfig -p | grep librtlsdr && ldconfig -p | grep libusb-1.0
 
   dmg:
     if: ${{ !inputs.windows_only }}
@@ -142,6 +170,8 @@ jobs:
           codesign --verify --deep --strict "$app"
           /usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$app/Contents/Info.plist"
           for f in "$app"/Contents/MacOS/*.dylib; do echo "$(basename "$f"): $(lipo -archs "$f")"; done
+          # The program's hold on libusb needs this one (RtlSdrNative.HoldLibusb).
+          nm -gU "$app/Contents/MacOS/librtlsdr.dylib" | grep -q ' _libusb_init$'
           if [ "${{ matrix.rid }}" = osx-arm64 ]; then
             export SIMPLESCANNER_DATA=$(mktemp -d)
             "$app/Contents/MacOS/SimpleScanner" > run.log 2>&1 &
@@ -202,9 +232,16 @@ jobs:
           $setup = (Get-Item artifacts/*-setup.exe).FullName
           Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/TASKS=desktopicon' -Wait
           $dir = "$env:LOCALAPPDATA\Programs\SimpleScanner"
-          foreach ($f in 'SimpleScanner.exe', 'ss_audio.dll', 'ss_digital.dll', 'ss_encode.dll', 'ss_ambe.dll', 'unins000.exe') {
+          foreach ($f in 'SimpleScanner.exe', 'ss_audio.dll', 'ss_digital.dll', 'ss_encode.dll', 'rtlsdr.dll', 'ss_ambe.dll', 'simplersp.dll', 'unins000.exe') {
             if (-not (Test-Path "$dir\$f")) { throw "installer left out $f" }
           }
+          # librtlsdr loads and looks for dongles (there are none).
+          Add-Type -Namespace Rtl -Name Native -MemberDefinition ('[DllImport(@"' + "$dir\rtlsdr.dll" + '", CallingConvention = CallingConvention.Cdecl)] public static extern uint rtlsdr_get_device_count();')
+          Write-Host "librtlsdr finds $([Rtl.Native]::rtlsdr_get_device_count()) dongles"
+          # simplersp loads, with every function it needs from Windows.
+          Add-Type -Namespace Rsp -Name Native -MemberDefinition ('[DllImport(@"' + "$dir\simplersp.dll" + '", CallingConvention = CallingConvention.Cdecl)] public static extern int sdrplay_api_ApiVersion(out float version);')
+          [single]$api = 0; $err = [Rsp.Native]::sdrplay_api_ApiVersion([ref]$api)
+          Write-Host "simplersp: API $api (answer $err)"
           if (-not (Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\SimpleScanner.lnk")) { throw 'no Start menu entry' }
           Write-Host "installed in $dir"
       - name: Start it
@@ -240,7 +277,7 @@ jobs:
           $p = Start-Process msiexec.exe -ArgumentList '/i', "`"$msi`"", '/qn', '/norestart', '/l*v', 'msi-install.log' -Wait -PassThru
           if ($p.ExitCode -ne 0) { Get-Content msi-install.log -Tail 40; throw "msiexec /i failed: $($p.ExitCode)" }
           $dir = "$env:ProgramFiles\SimpleScanner"
-          foreach ($f in 'SimpleScanner.exe', 'ss_audio.dll', 'ss_digital.dll', 'ss_encode.dll', 'ss_ambe.dll') {
+          foreach ($f in 'SimpleScanner.exe', 'ss_audio.dll', 'ss_digital.dll', 'ss_encode.dll', 'ss_ambe.dll', 'rtlsdr.dll', 'simplersp.dll') {
             if (-not (Test-Path "$dir\$f")) { throw "the MSI left out $f" }
           }
           if (-not (Test-Path "$env:ProgramData\Microsoft\Windows\Start Menu\Programs\SimpleScanner.lnk")) { throw 'the MSI made no Start menu entry' }
